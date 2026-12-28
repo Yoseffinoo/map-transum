@@ -1,0 +1,172 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_variant:
+        description: Varian APK yang dibangun (both, dev-client, release)
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - dev-client
+          - release
+      data_release_tag:
+        description: Tag GitHub Release sumber transit.sqlite dan jabodetabek.pmtiles (default data-latest)
+        required: true
+        default: data-latest
+        type: string
+  push:
+    branches:
+      - main
+    paths:
+      - 'App.tsx'
+      - 'app.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'src/**'
+      - 'scripts/bundle-release-assets.mjs'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    name: Build Android arm64-v8a APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      JAVA_OPTS: -Xmx4g
+      GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g
+      BUILD_VARIANT: ${{ inputs.build_variant || 'both' }}
+      DATA_RELEASE_TAG: ${{ inputs.data_release_tag || 'data-latest' }}
+      ANDROID_BUILD_TOOLS: 36.0.0
+      EXPO_PUBLIC_RELEASE_REPO: ${{ github.repository }}
+      EXPO_PUBLIC_RELEASE_TAG: ${{ inputs.data_release_tag || 'data-latest' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Run TypeScript typecheck, lint, and unit tests
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 36 components
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;${ANDROID_BUILD_TOOLS}"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Generate native Android project via Expo prebuild
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Verify minSdk 29, compileSdk 36, and arm64-v8a target
+        run: |
+          grep -q "android.minSdkVersion=29" android/gradle.properties
+          grep -q "android.compileSdkVersion=36" android/gradle.properties
+          grep -q "android.targetSdkVersion=36" android/gradle.properties
+          grep -q "reactNativeArchitectures=arm64-v8a" android/gradle.properties
+
+      - name: Bundle verified release assets from GitHub Releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node scripts/bundle-release-assets.mjs \
+            --repo "${{ github.repository }}" \
+            --tag "${DATA_RELEASE_TAG}" \
+            --out-dir android/app/src/main/assets
+          ls -lh android/app/src/main/assets
+
+      - name: Build Dev Client APK (debug arm64-v8a)
+        if: env.BUILD_VARIANT == 'both' || env.BUILD_VARIANT == 'dev-client'
+        working-directory: android
+        run: ./gradlew assembleDebug -PreactNativeArchitectures=arm64-v8a --no-daemon
+
+      - name: Upload Dev Client APK artifact
+        if: env.BUILD_VARIANT == 'both' || env.BUILD_VARIANT == 'dev-client'
+        uses: actions/upload-artifact@v4
+        with:
+          name: transum-map-dev-client-arm64-v8a
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Build Release APK (arm64-v8a)
+        if: env.BUILD_VARIANT == 'both' || env.BUILD_VARIANT == 'release'
+        working-directory: android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+
+      - name: Sign Release APK with custom keystore when secrets are configured
+        if: env.BUILD_VARIANT == 'both' || env.BUILD_VARIANT == 'release'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "${ANDROID_KEYSTORE_BASE64}" ]; then
+            echo "ANDROID_KEYSTORE_BASE64 belum disetel; memakai tanda tangan bawaan Expo untuk sideload pribadi."
+            exit 0
+          fi
+          if [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] || [ -z "${ANDROID_KEY_ALIAS}" ] || [ -z "${ANDROID_KEY_PASSWORD}" ]; then
+            echo "Secret ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, dan ANDROID_KEY_PASSWORD wajib lengkap saat ANDROID_KEYSTORE_BASE64 disetel." >&2
+            exit 1
+          fi
+          BUILD_TOOLS_DIR="${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}"
+          KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
+          echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_PATH}"
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            ALIGNED_APK="${apk%.apk}-aligned.apk"
+            "${BUILD_TOOLS_DIR}/zipalign" -p -f 4 "${apk}" "${ALIGNED_APK}"
+            "${BUILD_TOOLS_DIR}/apksigner" sign \
+              --ks "${KEYSTORE_PATH}" \
+              --ks-pass "env:ANDROID_KEYSTORE_PASSWORD" \
+              --ks-key-alias "${ANDROID_KEY_ALIAS}" \
+              --key-pass "env:ANDROID_KEY_PASSWORD" \
+              --out "${apk}" \
+              "${ALIGNED_APK}"
+            rm -f "${ALIGNED_APK}"
+            "${BUILD_TOOLS_DIR}/apksigner" verify --verbose "${apk}"
+          done
+
+      - name: Clean temporary keystore file
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.keystore"
+
+      - name: Upload Release APK artifact
+        if: env.BUILD_VARIANT == 'both' || env.BUILD_VARIANT == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: transum-map-release-arm64-v8a
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30

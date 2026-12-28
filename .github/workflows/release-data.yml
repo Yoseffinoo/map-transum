@@ -1,0 +1,148 @@
+name: Release Transit Data
+
+on:
+  schedule:
+    # Setiap Senin pukul 02:00 WIB (Minggu 19:00 UTC)
+    - cron: "0 19 * * 0"
+  workflow_dispatch:
+    inputs:
+      skip_pmtiles:
+        description: "Lewati ekstraksi PMTiles dan gunakan ulang aset rilis data-latest"
+        type: boolean
+        required: false
+        default: false
+      dataset_version:
+        description: "Label versi dataset opsional (contoh 2026.12.28); kosong = tanggal UTC"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    env:
+      PMTILES_VERSION: "1.31.2"
+      BBOX: "106.20,-6.66,107.23,-5.98"
+      MAXZOOM: "14"
+
+    steps:
+      - name: Checkout repositori
+        uses: actions/checkout@v4
+
+      - name: Siapkan Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Jalankan unit test pipeline
+        run: python -m unittest discover -s tests/pipeline -v
+
+      - name: Pasang go-pmtiles v1.31.2
+        if: ${{ !inputs.skip_pmtiles }}
+        run: |
+          curl -fsSL "https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/go-pmtiles_${PMTILES_VERSION}_Linux_x86_64.tar.gz" \
+            -o /tmp/go-pmtiles.tar.gz
+          tar -xzf /tmp/go-pmtiles.tar.gz -C /tmp pmtiles
+          sudo install -m 0755 /tmp/pmtiles /usr/local/bin/pmtiles
+          pmtiles version
+
+      - name: Siapkan arsip fallback GTFS dari rilis data-latest bila tersedia
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/fallback-feeds
+          gh release download data-latest -p "*.zip" -D /tmp/fallback-feeds --clobber || true
+
+      - name: Ekstrak atau unduh basemap offline jabodetabek.pmtiles
+        id: pmtiles
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist
+          if [ "${{ inputs.skip_pmtiles }}" = "true" ]; then
+            echo "Mengunduh jabodetabek.pmtiles dari rilis data-latest via gh CLI..."
+            if ! gh release download data-latest -p "jabodetabek.pmtiles" -D dist --clobber; then
+              echo "Gagal mengunduh jabodetabek.pmtiles dari rilis data-latest saat skip_pmtiles=true." >&2
+              exit 1
+            fi
+            if [ ! -s dist/jabodetabek.pmtiles ]; then
+              echo "File dist/jabodetabek.pmtiles kosong atau tidak ditemukan." >&2
+              exit 1
+            fi
+            PREV_BUILD="reused-data-latest"
+            if gh release download data-latest -p "manifest.json" -D /tmp/prev-manifest --clobber 2>/dev/null; then
+              PREV_BUILD="$(python -c 'import json; m = json.load(open("/tmp/prev-manifest/manifest.json", encoding="utf-8")); print(m.get("pmtiles", {}).get("protomaps_build") or "reused-data-latest")')"
+            fi
+            echo "build_key=${PREV_BUILD}" >> "$GITHUB_OUTPUT"
+          else
+            KEY="$(python -c 'import json, urllib.request; data = json.load(urllib.request.urlopen("https://build-metadata.protomaps.dev/builds.json", timeout=30)); print(sorted(b["key"] for b in data)[-1])')"
+            echo "Build Protomaps terbaru: ${KEY}"
+            pmtiles extract "https://build.protomaps.com/${KEY}" dist/jabodetabek.pmtiles \
+              --bbox="${BBOX}" --maxzoom="${MAXZOOM}"
+            echo "build_key=${KEY}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bangun transit.sqlite dan manifest.json
+        id: build_db
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DATASET_VER="${{ inputs.dataset_version }}"
+          if [ -z "${DATASET_VER}" ]; then
+            DATASET_VER="$(date -u +%Y.%m.%d)"
+          fi
+          echo "dataset_version=${DATASET_VER}" >> "$GITHUB_OUTPUT"
+
+          python pipeline/build_transit_db.py \
+            --sources pipeline/sources.json \
+            --overrides pipeline/overrides.json \
+            --fares pipeline/fares.json \
+            --out dist/transit.sqlite \
+            --manifest dist/manifest.json \
+            --download-dir dist/feeds \
+            --fallback-dir /tmp/fallback-feeds \
+            --fallback-base-url "https://github.com/${{ github.repository }}/releases/download/data-latest" \
+            --pmtiles dist/jabodetabek.pmtiles \
+            --protomaps-build "${{ steps.pmtiles.outputs.build_key }}" \
+            --dataset-version "${DATASET_VER}"
+
+      - name: Verifikasi integritas, cakupan 7 mode, query plan, dan SHA-256
+        run: |
+          python pipeline/verify_transit_db.py \
+            --db dist/transit.sqlite \
+            --manifest dist/manifest.json \
+            --pmtiles dist/jabodetabek.pmtiles
+
+      - name: Terbitkan artefak ke GitHub Releases (versi dan data-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION_TAG="data-${{ steps.build_db.outputs.dataset_version }}"
+          ASSETS=(dist/transit.sqlite dist/jabodetabek.pmtiles dist/manifest.json dist/feeds/*.zip)
+
+          # Rilis arsip bertanggal untuk riwayat versi.
+          if gh release view "${VERSION_TAG}" >/dev/null 2>&1; then
+            gh release upload "${VERSION_TAG}" "${ASSETS[@]}" --clobber
+          else
+            gh release create "${VERSION_TAG}" "${ASSETS[@]}" \
+              --latest=false \
+              --title "Transit Data ${{ steps.build_db.outputs.dataset_version }}" \
+              --notes "Rilis otomatis dataset transit.sqlite, jabodetabek.pmtiles (maxzoom 14), dan manifest.json."
+          fi
+
+          # Perbarui rilis rolling data-latest yang dirujuk app.json dan build-apk.yml.
+          if gh release view "data-latest" >/dev/null 2>&1; then
+            gh release upload "data-latest" "${ASSETS[@]}" --clobber
+            gh release edit "data-latest" \
+              --title "Transit Data Latest (${{ steps.build_db.outputs.dataset_version }})" \
+              --notes "Dataset terbaru (${{ steps.build_db.outputs.dataset_version }}) berisi transit.sqlite, jabodetabek.pmtiles (maxzoom 14), dan manifest.json." \
+              --latest
+          else
+            gh release create "data-latest" "${ASSETS[@]}" \
+              --title "Transit Data Latest (${{ steps.build_db.outputs.dataset_version }})" \
+              --notes "Dataset terbaru (${{ steps.build_db.outputs.dataset_version }}) berisi transit.sqlite, jabodetabek.pmtiles (maxzoom 14), dan manifest.json." \
+              --latest
+          fi

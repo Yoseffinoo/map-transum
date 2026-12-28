@@ -1,0 +1,57 @@
+{
+  "dataset_bbox": [106.2, -6.66, 107.23, -5.98],
+  "protomaps_metadata_url": "https://build-metadata.protomaps.dev/builds.json",
+  "protomaps_base_url": "https://build.protomaps.com",
+  "pmtiles_maxzoom": 14,
+  "attributions": [
+    "Data TransJakarta: PT Transportasi Jakarta, lisensi CC BY 4.0.",
+    "Data KRL, MRT, dan LRT: ModaHub by PetakPeta (modahub.petakpeta.com) dan © kontributor OpenStreetMap, ODbL 1.0."
+  ],
+  "feeds": [
+    {
+      "feed": "tj",
+      "filename": "file_gtfs.zip",
+      "cache_aliases": ["file_gtfs.zip", "audit_tj.zip"],
+      "url": "https://gtfs.transjakarta.co.id/files/file_gtfs.zip",
+      "pinned_release": null,
+      "license": "CC BY 4.0",
+      "attribution_text": "Data TransJakarta: PT Transportasi Jakarta, lisensi CC BY 4.0."
+    },
+    {
+      "feed": "krl",
+      "filename": "krl-jabodetabek.zip",
+      "cache_aliases": ["krl-jabodetabek.zip", "audit_krl.zip"],
+      "url": "https://github.com/ModaHub-PetakPeta/indonesia-train-gtfs/releases/download/v2026.12.26/krl-jabodetabek.zip",
+      "pinned_release": "v2026.12.26",
+      "license": "ODbL 1.0",
+      "attribution_text": "Data KRL, MRT, dan LRT: ModaHub by PetakPeta (modahub.petakpeta.com) dan © kontributor OpenStreetMap, ODbL 1.0."
+    },
+    {
+      "feed": "mrt",
+      "filename": "mrt-jakarta.zip",
+      "cache_aliases": ["mrt-jakarta.zip", "audit_mrt.zip"],
+      "url": "https://github.com/ModaHub-PetakPeta/indonesia-train-gtfs/releases/download/v2026.12.26/mrt-jakarta.zip",
+      "pinned_release": "v2026.12.26",
+      "license": "ODbL 1.0",
+      "attribution_text": "Data KRL, MRT, dan LRT: ModaHub by PetakPeta (modahub.petakpeta.com) dan © kontributor OpenStreetMap, ODbL 1.0."
+    },
+    {
+      "feed": "lrt_jkt",
+      "filename": "lrt-jakarta.zip",
+      "cache_aliases": ["lrt-jakarta.zip", "audit_lrt_jkt.zip"],
+      "url": "https://github.com/ModaHub-PetakPeta/indonesia-train-gtfs/releases/download/v2026.12.26/lrt-jakarta.zip",
+      "pinned_release": "v2026.12.26",
+      "license": "ODbL 1.0",
+      "attribution_text": "Data KRL, MRT, dan LRT: ModaHub by PetakPeta (modahub.petakpeta.com) dan © kontributor OpenStreetMap, ODbL 1.0."
+    },
+    {
+      "feed": "lrt_jbk",
+      "filename": "lrt-jabodebek.zip",
+      "cache_aliases": ["lrt-jabodebek.zip", "audit_lrt_jbk.zip"],
+      "url": "https://github.com/ModaHub-PetakPeta/indonesia-train-gtfs/releases/download/v2026.12.26/lrt-jabodebek.zip",
+      "pinned_release": "v2026.12.26",
+      "license": "ODbL 1.0",
+      "attribution_text": "Data KRL, MRT, dan LRT: ModaHub by PetakPeta (modahub.petakpeta.com) dan © kontributor OpenStreetMap, ODbL 1.0."
+    }
+  ]
+}

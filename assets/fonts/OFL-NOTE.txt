@@ -1,0 +1,14 @@
+Noto Sans Offline Map Glyphs (PBF)
+
+Sumber aset PBF: Protomaps Basemaps Assets (https://protomaps.github.io/basemaps-assets/fonts/)
+Font asli: Noto Sans (Regular dan Medium), hak cipta Google LLC.
+Lisensi: SIL Open Font License, Version 1.1 (OFL-1.1).
+Teks lengkap lisensi: https://scripts.sil.org/OFL
+
+Berkas yang dibundel di direktori ini:
+- NotoSansRegular/{0-255,256-511,512-767,768-1023,8192-8447,8448-8703}.pbf
+- NotoSansMedium/{0-255,256-511,512-767,768-1023,8192-8447,8448-8703}.pbf
+
+Catatan penamaan direktori: spasi pada nama stack dihilangkan agar URI
+asset://fonts/{fontstack}/{range}.pbf terbaca konsisten oleh Android AssetManager
+tanpa masalah pengkodean persen (%20).

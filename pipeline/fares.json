@@ -1,0 +1,14 @@
+{
+  "feed_defaults": {
+    "krl": 3000
+  },
+  "mode_fallbacks": {
+    "tj_brt": 3500,
+    "tj_non_brt": 3500,
+    "mikrotrans": 0,
+    "krl": 3000,
+    "mrt": 3000,
+    "lrt_jkt": 5000,
+    "lrt_jbk": 5000
+  }
+}

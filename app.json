@@ -1,0 +1,46 @@
+{
+  "expo": {
+    "name": "TransumMap",
+    "slug": "transum-map",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "com.personal.transummap",
+      "versionCode": 1,
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ]
+    },
+    "plugins": [
+      "@maplibre/maplibre-react-native",
+      "./plugins/with-offline-fonts",
+      "expo-sqlite",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "TransumMap membutuhkan akses lokasi untuk menampilkan posisi Anda dan halte terdekat di Jabodetabek."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 29,
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36,
+            "useDayNightTheme": true,
+            "buildArchs": [
+              "arm64-v8a"
+            ]
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "releaseRepo": "",
+      "releaseTag": "data-latest"
+    }
+  }
+}

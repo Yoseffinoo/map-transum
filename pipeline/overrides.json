@@ -1,0 +1,18 @@
+{
+  "rules": [
+    {
+      "id": "lrt_jkt_open_matraman_proklamasi_20261228",
+      "description": "Membuka layanan naik-turun penumpang di Stasiun LRT Jakarta Matraman dan Proklamasi yang resmi beroperasi per 28 Desember 2026 bila feed ModaHub masih <= modahub-20261114.",
+      "feed": "lrt_jkt",
+      "max_feed_version": "modahub-20261114",
+      "stop_ids": [
+        "ST_LJ_MATRAMAN",
+        "ST_LJ_PROKLAMASI"
+      ],
+      "set": {
+        "pickup_type": 0,
+        "drop_off_type": 0
+      }
+    }
+  ]
+}
