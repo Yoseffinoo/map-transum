@@ -15,6 +15,12 @@ if (hasCustomKeystore) {
     FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
 }
 
+val targetAbis = (project.findProperty("targetAbis") as String?)
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?: listOf("arm64-v8a")
+
 android {
     namespace = "com.personal.transummap"
     compileSdk = 36
@@ -33,7 +39,7 @@ android {
         versionName = flutter.versionName
 
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += targetAbis
         }
     }
 

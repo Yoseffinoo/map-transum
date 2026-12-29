@@ -72,10 +72,13 @@ class TestWorkflowContracts(unittest.TestCase):
             "flutter test",
             "flutter build apk --release",
             "--target-platform android-arm64",
+            "--target-platform android-x64",
+            "-PtargetAbis=x86_64",
             "--dart-define=RELEASE_REPO=",
             "--dart-define=RELEASE_TAG=",
             "actions/upload-artifact@v7",
             "transum-map-release-arm64-v8a",
+            "transum-map-release-x86_64",
             "build/app/outputs/flutter-apk/app-release.apk",
         ):
             self.assertIn(current, text)
@@ -87,6 +90,7 @@ class TestWorkflowContracts(unittest.TestCase):
         self.assertIn("minSdk = 29", gradle)
         self.assertIn("targetSdk = 36", gradle)
         self.assertIn("arm64-v8a", gradle)
+        self.assertIn('findProperty("targetAbis")', gradle)
         self.assertIn("JavaVersion.VERSION_21", gradle)
         self.assertIn("JvmTarget.JVM_21", gradle)
 

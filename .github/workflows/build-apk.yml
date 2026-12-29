@@ -8,6 +8,15 @@ on:
         required: true
         default: data-latest
         type: string
+      target_platform:
+        description: Target ABI APK (both, arm64, x64 untuk emulator laptop)
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - arm64
+          - x64
   push:
     branches:
       - main
@@ -37,6 +46,7 @@ jobs:
       JAVA_OPTS: -Xmx4g
       GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g
       DATA_RELEASE_TAG: ${{ inputs.data_release_tag || 'data-latest' }}
+      TARGET_PLATFORM: ${{ inputs.target_platform || 'both' }}
       ANDROID_BUILD_TOOLS: 36.0.0
 
     steps:
@@ -139,22 +149,43 @@ jobs:
           } > android/keystore.properties
 
       - name: Build Flutter Release APK (arm64-v8a)
+        if: env.TARGET_PLATFORM == 'both' || env.TARGET_PLATFORM == 'arm64'
         run: |
           flutter build apk --release \
             --target-platform android-arm64 \
+            -PtargetAbis=arm64-v8a \
             --dart-define=RELEASE_REPO=${{ github.repository }} \
             --dart-define=RELEASE_TAG=${DATA_RELEASE_TAG}
 
-      - name: Clean temporary keystore files
-        if: always()
-        run: |
-          rm -f "${RUNNER_TEMP}/release.keystore"
-          rm -f android/keystore.properties
-
-      - name: Upload Release APK artifact
+      - name: Upload Release APK artifact (arm64-v8a)
+        if: env.TARGET_PLATFORM == 'both' || env.TARGET_PLATFORM == 'arm64'
         uses: actions/upload-artifact@v7
         with:
           name: transum-map-release-arm64-v8a
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Build Flutter Release APK (x86_64 emulator)
+        if: env.TARGET_PLATFORM == 'both' || env.TARGET_PLATFORM == 'x64'
+        run: |
+          flutter build apk --release \
+            --target-platform android-x64 \
+            -PtargetAbis=x86_64 \
+            --dart-define=RELEASE_REPO=${{ github.repository }} \
+            --dart-define=RELEASE_TAG=${DATA_RELEASE_TAG}
+
+      - name: Upload Release APK artifact (x86_64 emulator)
+        if: env.TARGET_PLATFORM == 'both' || env.TARGET_PLATFORM == 'x64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: transum-map-release-x86_64
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Clean temporary keystore files
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/release.keystore"
+          rm -f android/keystore.properties
