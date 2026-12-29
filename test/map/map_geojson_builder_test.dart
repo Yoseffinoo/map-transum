@@ -231,4 +231,321 @@ void main() {
     expect((major.first['properties']! as Map<String, dynamic>)['selected'], 1);
     expect((minor.first['properties']! as Map<String, dynamic>)['selected'], 0);
   });
+
+  test('buildShapesGeoJson default hanya merender rel abu-abu netral', () {
+    const shapes = <ShapeRecord>[
+      ShapeRecord(
+        id: 1,
+        gtfsId: 'SH_KRL',
+        mode: TransitMode.krl,
+        encodedPolyline: '_p~iF~ps|U_ulLnnqC',
+        totalDistM: 1200,
+        minLat: -6.3,
+        maxLat: -6.1,
+        minLon: 106.7,
+        maxLon: 106.9,
+        minZoom: 9,
+        routeShortName: 'Bogor',
+        routeColor: '#D71920',
+      ),
+      ShapeRecord(
+        id: 2,
+        gtfsId: 'SH_BRT',
+        mode: TransitMode.tjBrt,
+        encodedPolyline: '_p~iF~ps|U_ulLnnqC',
+        totalDistM: 900,
+        minLat: -6.3,
+        maxLat: -6.1,
+        minLon: 106.7,
+        maxLon: 106.9,
+        minZoom: 9,
+        routeShortName: '1',
+        routeColor: '#00529B',
+      ),
+      ShapeRecord(
+        id: 3,
+        gtfsId: 'SH_NONBRT',
+        mode: TransitMode.tjNonBrt,
+        encodedPolyline: '_p~iF~ps|U_ulLnnqC',
+        totalDistM: 700,
+        minLat: -6.3,
+        maxLat: -6.1,
+        minLon: 106.7,
+        maxLon: 106.9,
+        minZoom: 14,
+        routeShortName: '1N',
+        routeColor: '#0369A1',
+      ),
+      ShapeRecord(
+        id: 4,
+        gtfsId: 'SH_MIKRO',
+        mode: TransitMode.mikrotrans,
+        encodedPolyline: '_p~iF~ps|U_ulLnnqC',
+        totalDistM: 500,
+        minLat: -6.3,
+        maxLat: -6.1,
+        minLon: 106.7,
+        maxLon: 106.9,
+        minZoom: 14,
+        routeShortName: 'JAK 10',
+        routeColor: '#0F766E',
+      ),
+    ];
+
+    final lightBundle = buildShapesGeoJson(shapes, true);
+    final lightMajor =
+        lightBundle.major['features']! as List<Map<String, dynamic>>;
+    final lightMinor =
+        lightBundle.minor['features']! as List<Map<String, dynamic>>;
+
+    expect(lightMajor.length, 1);
+    expect(lightMinor, isEmpty);
+    final lightProps = lightMajor.first['properties']! as Map<String, dynamic>;
+    expect(lightProps['mode'], 'krl');
+    expect(lightProps['color'], '#94A3B8');
+    expect(lightProps['opacity'], 0.62);
+    expect(lightProps['casingOpacity'], 0.0);
+
+    final darkDimmedBundle = buildShapesGeoJson(shapes, false, dimmed: true);
+    final darkMajor =
+        darkDimmedBundle.major['features']! as List<Map<String, dynamic>>;
+    final darkProps = darkMajor.first['properties']! as Map<String, dynamic>;
+    expect(darkProps['color'], '#475569');
+    expect(darkProps['opacity'], 0.22);
+    expect(darkProps['casingOpacity'], 0.0);
+  });
+
+  test('hideAll mengosongkan shapes, stops, dan vehicles', () {
+    const shapes = <ShapeRecord>[
+      ShapeRecord(
+        id: 1,
+        gtfsId: 'SH_MRT',
+        mode: TransitMode.mrt,
+        encodedPolyline: '_p~iF~ps|U_ulLnnqC',
+        totalDistM: 1000,
+        minLat: -6.3,
+        maxLat: -6.1,
+        minLon: 106.7,
+        maxLon: 106.9,
+        minZoom: 9,
+      ),
+    ];
+    const stops = <StopRecord>[
+      StopRecord(
+        id: 1,
+        gtfsId: 'ST_1',
+        name: 'Bundaran HI',
+        lat: -6.194,
+        lon: 106.823,
+        locationType: 1,
+        parentStationId: null,
+        primaryMode: TransitMode.mrt,
+        isBoarding: true,
+        isPassThroughOnly: false,
+        minZoom: 12,
+      ),
+    ];
+    const vehicles = <VehicleEstimate>[
+      VehicleEstimate(
+        id: 'mrt-1',
+        tripId: 1,
+        routeId: 1,
+        mode: TransitMode.mrt,
+        routeShortName: 'M',
+        routeColor: '#0055A5',
+        headsign: 'Lebak Bulus',
+        latitude: -6.2,
+        longitude: 106.82,
+        bearing: 180,
+        progressRatio: 0.3,
+        nextStopId: 2,
+        nextStopName: 'Dukuh Atas',
+        nextStopSequence: 2,
+        etaNextStopSec: 90,
+        isFrequencyBased: false,
+        isRail: true,
+        freshness: FreshnessLevel.fresh,
+      ),
+    ];
+
+    final shapesBundle = buildShapesGeoJson(shapes, true, hideAll: true);
+    expect(shapesBundle.major['features'], isEmpty);
+    expect(shapesBundle.minor['features'], isEmpty);
+
+    final stopsBundle = buildStopsGeoJson(stops, 1, hideAll: true);
+    expect(stopsBundle.major['features'], isEmpty);
+    expect(stopsBundle.minor['features'], isEmpty);
+
+    final vehiclesBundle = buildVehiclesGeoJson(
+      vehicles,
+      'mrt-1',
+      hideAll: true,
+    );
+    expect(vehiclesBundle.busFeatures['features'], isEmpty);
+    expect(vehiclesBundle.railFeatures['features'], isEmpty);
+    expect(vehiclesBundle.usedColors, isEmpty);
+  });
+
+  test('onlySelected pada buildVehiclesGeoJson menyisakan armada terpilih', () {
+    const bus = VehicleEstimate(
+      id: 'bus-1',
+      tripId: 101,
+      routeId: 1,
+      mode: TransitMode.tjBrt,
+      routeShortName: '1',
+      routeColor: '#00529B',
+      headsign: 'Kota',
+      latitude: -6.175,
+      longitude: 106.827,
+      bearing: 90,
+      progressRatio: 0.4,
+      nextStopId: 10,
+      nextStopName: 'Monas',
+      nextStopSequence: 4,
+      etaNextStopSec: 120,
+      isFrequencyBased: false,
+      isRail: false,
+      freshness: FreshnessLevel.fresh,
+    );
+    const train = VehicleEstimate(
+      id: 'krl-1',
+      tripId: 202,
+      routeId: 2,
+      mode: TransitMode.krl,
+      routeShortName: 'Bogor',
+      routeColor: '#D71920',
+      headsign: 'Jakarta Kota',
+      latitude: -6.185,
+      longitude: 106.832,
+      bearing: 30,
+      progressRatio: 0.6,
+      nextStopId: 20,
+      nextStopName: 'Gondangdia',
+      nextStopSequence: 7,
+      etaNextStopSec: 90,
+      isFrequencyBased: false,
+      isRail: true,
+      freshness: FreshnessLevel.fresh,
+    );
+
+    final bundle = buildVehiclesGeoJson(
+      const <VehicleEstimate>[bus, train],
+      'krl-1',
+      onlySelected: true,
+    );
+    final busFeatures =
+        bundle.busFeatures['features']! as List<Map<String, dynamic>>;
+    final railFeatures =
+        bundle.railFeatures['features']! as List<Map<String, dynamic>>;
+
+    expect(busFeatures, isEmpty);
+    expect(railFeatures.length, 1);
+    expect(railFeatures.first['id'], 'krl-1');
+    expect(bundle.usedColors, <String>{'#D71920'});
+  });
+
+  test('buildItineraryGeoJson menghasilkan itineraryStops naik, antara, dan turun',
+      () {
+    const itinerary = Itinerary(
+      id: 'itin-1',
+      departureSec: 36000,
+      arrivalSec: 36900,
+      totalDurationSec: 900,
+      totalWalkMeters: 120,
+      totalFareIdr: 3500,
+      transferCount: 0,
+      legs: <ItineraryLeg>[
+        WalkLeg(
+          fromName: 'Lokasi Saya',
+          toName: 'Monas',
+          fromLat: -6.175,
+          fromLon: 106.826,
+          toLat: -6.176,
+          toLon: 106.827,
+          distanceMeters: 120,
+          durationSec: 120,
+        ),
+        TransitLeg(
+          mode: TransitMode.tjBrt,
+          routeId: 1,
+          routeGtfsId: 'R1',
+          routeShortName: '1',
+          routeLongName: 'Blok M - Kota',
+          routeColor: '#00529B',
+          headsign: 'Blok M',
+          tripId: 11,
+          fromStopId: 10,
+          fromStopName: 'Monas',
+          fromStopSequence: 1,
+          fromLat: -6.176,
+          fromLon: 106.827,
+          toStopId: 13,
+          toStopName: 'Bundaran HI',
+          toStopSequence: 4,
+          toLat: -6.194,
+          toLon: 106.823,
+          departureSec: 36120,
+          arrivalSec: 36900,
+          durationSec: 780,
+          stopCount: 3,
+          baseFareIdr: 3500,
+          encodedPolyline: '_p~iF~ps|U_ulLnnqC',
+          isFrequencyBased: false,
+          intermediateStops: <LegIntermediateStop>[
+            LegIntermediateStop(
+              stopId: 11,
+              stopName: 'Bank Indonesia',
+              stopSequence: 2,
+              lat: -6.181,
+              lon: 106.825,
+              arrivalSec: 36360,
+              departureSec: 36380,
+            ),
+            LegIntermediateStop(
+              stopId: 12,
+              stopName: 'Sarinah',
+              stopSequence: 3,
+              lat: -6.187,
+              lon: 106.824,
+              arrivalSec: 36600,
+              departureSec: 36620,
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final bundle = buildItineraryGeoJson(
+      itinerary,
+      const TripEndpoint(label: 'Asal', latitude: -6.175, longitude: 106.826),
+      const TripEndpoint(
+        label: 'Tujuan',
+        latitude: -6.194,
+        longitude: 106.823,
+      ),
+    );
+    final stops =
+        bundle.itineraryStops['features']! as List<Map<String, dynamic>>;
+    expect(stops.length, 4);
+
+    final boardProps = stops[0]['properties']! as Map<String, dynamic>;
+    expect(boardProps['kind'], 'board');
+    expect(boardProps['label'], 'Monas');
+    expect(boardProps['isMajor'], 1);
+
+    final mid1Props = stops[1]['properties']! as Map<String, dynamic>;
+    expect(mid1Props['kind'], 'intermediate');
+    expect(mid1Props['label'], '');
+    expect(mid1Props['isMajor'], 0);
+
+    final mid2Props = stops[2]['properties']! as Map<String, dynamic>;
+    expect(mid2Props['kind'], 'intermediate');
+    expect(mid2Props['label'], '');
+    expect(mid2Props['isMajor'], 0);
+
+    final alightProps = stops[3]['properties']! as Map<String, dynamic>;
+    expect(alightProps['kind'], 'alight');
+    expect(alightProps['label'], 'Bundaran HI');
+    expect(alightProps['isMajor'], 1);
+  });
 }

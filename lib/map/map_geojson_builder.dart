@@ -20,6 +20,8 @@ const Set<TransitMode> _majorModes = <TransitMode>{
   TransitMode.tjBrt,
 };
 
+const String _railNeutralLightHex = '#94A3B8';
+const String _railNeutralDarkHex = '#475569';
 const String _passThroughStopHex = '#B45309';
 const String _originPinHex = '#2563EB';
 const String _destinationPinHex = '#C2410C';
@@ -131,11 +133,13 @@ class ItineraryGeoJsonBundle {
   const ItineraryGeoJsonBundle({
     required this.transitLines,
     required this.walkLines,
+    required this.itineraryStops,
     required this.tripPins,
   });
 
   final Map<String, dynamic> transitLines;
   final Map<String, dynamic> walkLines;
+  final Map<String, dynamic> itineraryStops;
   final Map<String, dynamic> tripPins;
 }
 
@@ -194,32 +198,36 @@ List<List<double>> decodePolylineToLngLat(String encoded) {
   return coords;
 }
 
-/// Membangun koleksi jalur koridor utama (rel + TJ BRT) dan lokal (Non-BRT + Mikrotrans).
+/// Membangun koleksi jalur rel abu-abu netral tipis untuk tampilan default.
+/// Jalur bus tidak dirender agar peta tetap bersih seperti trafik.live.
 ShapesGeoJsonBundle buildShapesGeoJson(
   List<ShapeRecord> shapes,
   bool isLight, {
   bool dimmed = false,
+  bool hideAll = false,
 }) {
+  if (hideAll) {
+    return ShapesGeoJsonBundle(
+      major: emptyFeatureCollection(),
+      minor: emptyFeatureCollection(),
+    );
+  }
+
   final majorFeatures = <Map<String, dynamic>>[];
-  final minorFeatures = <Map<String, dynamic>>[];
-  final majorOpacity = dimmed ? 0.24 : (isLight ? 0.88 : 0.90);
-  final minorOpacity = dimmed ? 0.16 : (isLight ? 0.72 : 0.76);
-  final casingOpacity = dimmed ? 0.18 : (isLight ? 0.70 : 0.65);
+  final railColor = isLight ? _railNeutralLightHex : _railNeutralDarkHex;
+  final railOpacity = dimmed ? 0.22 : (isLight ? 0.62 : 0.52);
 
   for (final shape in shapes) {
+    if (!shape.mode.isRail) continue;
+
     final coords = decodePolylineToLngLat(shape.encodedPolyline);
     if (coords.length < 2) continue;
 
-    final color = resolveValidHexString(
-      shape.routeColor,
-      _modeFallbackColor(shape.mode),
-    );
-    final isMajor = _majorModes.contains(shape.mode);
     final shortName = (shape.routeShortName?.trim().isNotEmpty ?? false)
         ? shape.routeShortName!.trim()
         : shape.mode.shortLabel;
 
-    final feature = <String, dynamic>{
+    majorFeatures.add(<String, dynamic>{
       'type': 'Feature',
       'id': shape.id.toString(),
       'geometry': <String, dynamic>{
@@ -227,19 +235,13 @@ ShapesGeoJsonBundle buildShapesGeoJson(
         'coordinates': coords,
       },
       'properties': <String, dynamic>{
-        'color': color,
+        'color': railColor,
         'mode': shape.mode.dbValue,
         'routeShortName': shortName,
-        'opacity': isMajor ? majorOpacity : minorOpacity,
-        'casingOpacity': casingOpacity,
+        'opacity': railOpacity,
+        'casingOpacity': 0.0,
       },
-    };
-
-    if (isMajor) {
-      majorFeatures.add(feature);
-    } else {
-      minorFeatures.add(feature);
-    }
+    });
   }
 
   return ShapesGeoJsonBundle(
@@ -247,18 +249,23 @@ ShapesGeoJsonBundle buildShapesGeoJson(
       'type': 'FeatureCollection',
       'features': majorFeatures,
     },
-    minor: <String, dynamic>{
-      'type': 'FeatureCollection',
-      'features': minorFeatures,
-    },
+    minor: emptyFeatureCollection(),
   );
 }
 
 /// Membangun koleksi halte/stasiun terpisah antara moda utama dan moda lokal.
 StopsGeoJsonBundle buildStopsGeoJson(
   List<StopRecord> stops,
-  int? selectedStopId,
-) {
+  int? selectedStopId, {
+  bool hideAll = false,
+}) {
+  if (hideAll) {
+    return StopsGeoJsonBundle(
+      major: emptyFeatureCollection(),
+      minor: emptyFeatureCollection(),
+    );
+  }
+
   final majorFeatures = <Map<String, dynamic>>[];
   final minorFeatures = <Map<String, dynamic>>[];
 
@@ -307,13 +314,29 @@ StopsGeoJsonBundle buildStopsGeoJson(
 /// Membangun fitur bus dan kereta secara terpisah tanpa fitur panah arah.
 VehiclesGeoJsonBundle buildVehiclesGeoJson(
   List<VehicleEstimate> vehicles,
-  String? selectedVehicleId,
-) {
+  String? selectedVehicleId, {
+  bool hideAll = false,
+  bool onlySelected = false,
+}) {
+  if (hideAll) {
+    return VehiclesGeoJsonBundle(
+      busFeatures: emptyFeatureCollection(),
+      railFeatures: emptyFeatureCollection(),
+      usedColors: <String>{},
+    );
+  }
+
   final busList = <Map<String, dynamic>>[];
   final railList = <Map<String, dynamic>>[];
   final usedColors = <String>{};
 
   for (final vehicle in vehicles) {
+    if (onlySelected &&
+        selectedVehicleId != null &&
+        vehicle.id != selectedVehicleId) {
+      continue;
+    }
+
     final color = resolveValidHexString(
       vehicle.routeColor,
       _modeFallbackColor(vehicle.mode),
@@ -456,7 +479,7 @@ VehicleRouteHighlightGeoJsonBundle buildVehicleRouteHighlightGeoJson(
   );
 }
 
-/// Membangun koleksi garis transit, jalan kaki, dan pin asal/tujuan dari hasil trip planner.
+/// Membangun koleksi garis transit, jalan kaki, halte perjalanan, dan pin asal/tujuan dari hasil trip planner.
 ItineraryGeoJsonBundle buildItineraryGeoJson(
   Itinerary? itinerary,
   TripEndpoint? origin,
@@ -464,6 +487,7 @@ ItineraryGeoJsonBundle buildItineraryGeoJson(
 ) {
   final transitFeatures = <Map<String, dynamic>>[];
   final walkFeatures = <Map<String, dynamic>>[];
+  final stopFeatures = <Map<String, dynamic>>[];
   final pinFeatures = <Map<String, dynamic>>[];
 
   if (itinerary != null) {
@@ -510,6 +534,53 @@ ItineraryGeoJsonBundle buildItineraryGeoJson(
             'routeShortName': leg.routeShortName,
           },
         });
+
+        stopFeatures.add(<String, dynamic>{
+          'type': 'Feature',
+          'id': 'itin-board-$i',
+          'geometry': <String, dynamic>{
+            'type': 'Point',
+            'coordinates': <double>[leg.fromLon, leg.fromLat],
+          },
+          'properties': <String, dynamic>{
+            'kind': 'board',
+            'color': color,
+            'label': leg.fromStopName,
+            'isMajor': 1,
+          },
+        });
+
+        for (final stop in leg.intermediateStops) {
+          stopFeatures.add(<String, dynamic>{
+            'type': 'Feature',
+            'id': 'itin-mid-$i-${stop.stopId}-${stop.stopSequence}',
+            'geometry': <String, dynamic>{
+              'type': 'Point',
+              'coordinates': <double>[stop.lon, stop.lat],
+            },
+            'properties': <String, dynamic>{
+              'kind': 'intermediate',
+              'color': color,
+              'label': '',
+              'isMajor': 0,
+            },
+          });
+        }
+
+        stopFeatures.add(<String, dynamic>{
+          'type': 'Feature',
+          'id': 'itin-alight-$i',
+          'geometry': <String, dynamic>{
+            'type': 'Point',
+            'coordinates': <double>[leg.toLon, leg.toLat],
+          },
+          'properties': <String, dynamic>{
+            'kind': 'alight',
+            'color': color,
+            'label': leg.toStopName,
+            'isMajor': 1,
+          },
+        });
       }
     }
   }
@@ -554,6 +625,10 @@ ItineraryGeoJsonBundle buildItineraryGeoJson(
     walkLines: <String, dynamic>{
       'type': 'FeatureCollection',
       'features': walkFeatures,
+    },
+    itineraryStops: <String, dynamic>{
+      'type': 'FeatureCollection',
+      'features': stopFeatures,
     },
     tripPins: <String, dynamic>{
       'type': 'FeatureCollection',

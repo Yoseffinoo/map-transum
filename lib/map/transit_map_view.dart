@@ -19,18 +19,20 @@ abstract final class _MapIds {
   static const String vehicleRouteStopsSource = 'vehicle-route-stops-source';
   static const String itineraryWalkSource = 'itinerary-walk-source';
   static const String itineraryTransitSource = 'itinerary-transit-source';
+  static const String itineraryStopsSource = 'itinerary-stops-source';
   static const String itineraryPinsSource = 'itinerary-pins-source';
   static const String userLocationSource = 'user-location-source';
   static const String vehiclesBusSource = 'vehicles-bus-source';
   static const String vehiclesRailSource = 'vehicles-rail-source';
 
-  static const String majorRoutesCasingLayer = 'major-routes-casing';
   static const String majorRoutesLineLayer = 'major-routes-line';
   static const String minorRoutesLineLayer = 'minor-routes-line';
 
   static const String itineraryWalkLayer = 'itinerary-walk-line';
   static const String itineraryTransitCasingLayer = 'itinerary-transit-casing';
   static const String itineraryTransitLineLayer = 'itinerary-transit-line';
+  static const String itineraryStopsCircleLayer = 'itinerary-stops-circle';
+  static const String itineraryStopsLabelLayer = 'itinerary-stops-label';
 
   static const String vehicleRouteCasingLayer = 'vehicle-route-casing';
   static const String vehicleRouteLineLayer = 'vehicle-route-line';
@@ -194,7 +196,8 @@ class TransitMapViewState extends State<TransitMapView> {
 
   // Referensi data terakhir untuk menghindari update source yang tidak perlu di Exynos 850.
   List<ShapeRecord>? _lastShapes;
-  bool? _lastShapesDimmed;
+  bool? _lastItineraryActive;
+  bool? _lastVehicleFocusOnly;
   Brightness? _lastShapesBrightness;
   List<StopRecord>? _lastStops;
   int? _lastSelectedStopId;
@@ -206,8 +209,10 @@ class TransitMapViewState extends State<TransitMapView> {
   TripEndpoint? _lastDestination;
   LatLon? _lastUserLocation;
 
-  bool get _hasActiveRouteHighlight =>
-      widget.selectedVehicleRoute != null || widget.selectedItinerary != null;
+  bool get _isItineraryActive => widget.selectedItinerary != null;
+
+  bool get _isVehicleFocusOnly =>
+      widget.selectedItinerary == null && widget.selectedVehicleRoute != null;
 
   bool get _isLight => widget.brightness != Brightness.dark;
 
@@ -317,7 +322,8 @@ class TransitMapViewState extends State<TransitMapView> {
 
   void _resetDataSnapshots() {
     _lastShapes = null;
-    _lastShapesDimmed = null;
+    _lastItineraryActive = null;
+    _lastVehicleFocusOnly = null;
     _lastShapesBrightness = null;
     _lastStops = null;
     _lastSelectedStopId = null;
@@ -340,7 +346,6 @@ class TransitMapViewState extends State<TransitMapView> {
 
     final isLight = _isLight;
     final surfaceHex = isLight ? '#FFFFFF' : '#111827';
-    final bgHex = isLight ? '#F8FAFC' : '#0B1120';
     final textHex = isLight ? '#0F172A' : '#F8FAFC';
     final primaryHex = isLight ? '#2563EB' : '#60A5FA';
     final walkHex = isLight ? '#334155' : '#CBD5E1';
@@ -348,14 +353,26 @@ class TransitMapViewState extends State<TransitMapView> {
     final warningHex = isLight ? '#B45309' : '#FBBF24';
     final mikrotransHex = getTransitModeStyle(TransitMode.mikrotrans).hexColor;
 
+    final itineraryActive = _isItineraryActive;
+    final vehicleFocusOnly = _isVehicleFocusOnly;
+
     final shapesBundle = buildShapesGeoJson(
       widget.shapes,
       isLight,
-      dimmed: _hasActiveRouteHighlight,
+      dimmed: vehicleFocusOnly,
+      hideAll: itineraryActive,
     );
-    final stopsBundle = buildStopsGeoJson(widget.stops, widget.selectedStopId);
-    final vehiclesBundle =
-        buildVehiclesGeoJson(widget.vehicles, widget.selectedVehicleId);
+    final stopsBundle = buildStopsGeoJson(
+      widget.stops,
+      widget.selectedStopId,
+      hideAll: itineraryActive,
+    );
+    final vehiclesBundle = buildVehiclesGeoJson(
+      widget.vehicles,
+      widget.selectedVehicleId,
+      hideAll: itineraryActive,
+      onlySelected: vehicleFocusOnly,
+    );
     final routeHighlightBundle =
         buildVehicleRouteHighlightGeoJson(widget.selectedVehicleRoute);
     final itineraryBundle = buildItineraryGeoJson(
@@ -412,6 +429,10 @@ class TransitMapViewState extends State<TransitMapView> {
         itineraryBundle.transitLines,
       );
       await controller.addGeoJsonSource(
+        _MapIds.itineraryStopsSource,
+        itineraryBundle.itineraryStops,
+      );
+      await controller.addGeoJsonSource(
         _MapIds.itineraryPinsSource,
         itineraryBundle.tripPins,
       );
@@ -429,30 +450,7 @@ class TransitMapViewState extends State<TransitMapView> {
       );
       if (!_isCurrentGeneration(generation)) return;
 
-      // 1. Jalur koridor utama dan lokal.
-      await controller.addLineLayer(
-        _MapIds.majorRoutesSource,
-        _MapIds.majorRoutesCasingLayer,
-        LineLayerProperties(
-          lineCap: 'round',
-          lineJoin: 'round',
-          lineColor: bgHex,
-          lineWidth: const <Object>[
-            'interpolate',
-            <Object>['linear'],
-            <Object>['zoom'],
-            9,
-            3,
-            12,
-            5,
-            16,
-            8,
-          ],
-          lineOpacity: const <Object>['get', 'casingOpacity'],
-        ),
-        minzoom: TransumMapZoom.min,
-        enableInteraction: false,
-      );
+      // 1. Jalur rel abu-abu netral tipis (tanpa casing agar tampilan default bersih).
       await controller.addLineLayer(
         _MapIds.majorRoutesSource,
         _MapIds.majorRoutesLineLayer,
@@ -465,11 +463,11 @@ class TransitMapViewState extends State<TransitMapView> {
             <Object>['linear'],
             <Object>['zoom'],
             9,
-            1.8,
+            1.2,
             12,
-            3.2,
+            1.8,
             16,
-            5.2,
+            2.8,
           ],
           lineOpacity: <Object>['get', 'opacity'],
         ),
@@ -498,7 +496,7 @@ class TransitMapViewState extends State<TransitMapView> {
         enableInteraction: false,
       );
 
-      // 2. Highlight rute hasil Trip Planner A ke B.
+      // 2. Highlight rute hasil Trip Planner A ke B beserta titik pemberhentiannya.
       await controller.addLineLayer(
         _MapIds.itineraryWalkSource,
         _MapIds.itineraryWalkLayer,
@@ -506,7 +504,7 @@ class TransitMapViewState extends State<TransitMapView> {
           lineCap: 'round',
           lineJoin: 'round',
           lineColor: walkHex,
-          lineWidth: 4.0,
+          lineWidth: 4.5,
           lineDasharray: const <double>[2, 2],
         ),
         enableInteraction: false,
@@ -518,7 +516,7 @@ class TransitMapViewState extends State<TransitMapView> {
           lineCap: 'round',
           lineJoin: 'round',
           lineColor: surfaceHex,
-          lineWidth: 9.0,
+          lineWidth: 11.0,
         ),
         enableInteraction: false,
       );
@@ -529,8 +527,49 @@ class TransitMapViewState extends State<TransitMapView> {
           lineCap: 'round',
           lineJoin: 'round',
           lineColor: <Object>['get', 'color'],
-          lineWidth: 5.5,
+          lineWidth: 6.5,
         ),
+        enableInteraction: false,
+      );
+      await controller.addCircleLayer(
+        _MapIds.itineraryStopsSource,
+        _MapIds.itineraryStopsCircleLayer,
+        CircleLayerProperties(
+          circleRadius: const <Object>[
+            'case',
+            <Object>[
+              '==',
+              <Object>['get', 'isMajor'],
+              1,
+            ],
+            6.8,
+            4.0,
+          ],
+          circleColor: surfaceHex,
+          circleStrokeWidth: 2.6,
+          circleStrokeColor: const <Object>['get', 'color'],
+        ),
+        enableInteraction: false,
+      );
+      await controller.addSymbolLayer(
+        _MapIds.itineraryStopsSource,
+        _MapIds.itineraryStopsLabelLayer,
+        SymbolLayerProperties(
+          textField: const <Object>['get', 'label'],
+          textFont: const <String>['NotoSansMedium'],
+          textSize: 11.5,
+          textOffset: const <double>[0, 1.25],
+          textAnchor: 'top',
+          textColor: textHex,
+          textHaloColor: surfaceHex,
+          textHaloWidth: 1.8,
+          textAllowOverlap: false,
+        ),
+        filter: const <Object>[
+          '==',
+          <Object>['get', 'isMajor'],
+          1,
+        ],
         enableInteraction: false,
       );
 
@@ -839,11 +878,11 @@ class TransitMapViewState extends State<TransitMapView> {
             <Object>['linear'],
             <Object>['zoom'],
             9,
-            0.42,
+            0.55,
             11,
-            0.56,
-            12.9,
             0.72,
+            12.9,
+            0.90,
           ],
         ),
         maxzoom: 13.0,
@@ -948,7 +987,8 @@ class TransitMapViewState extends State<TransitMapView> {
 
   void _recordCurrentSnapshots() {
     _lastShapes = widget.shapes;
-    _lastShapesDimmed = _hasActiveRouteHighlight;
+    _lastItineraryActive = _isItineraryActive;
+    _lastVehicleFocusOnly = _isVehicleFocusOnly;
     _lastShapesBrightness = widget.brightness;
     _lastStops = widget.stops;
     _lastSelectedStopId = widget.selectedStopId;
@@ -1000,14 +1040,19 @@ class TransitMapViewState extends State<TransitMapView> {
     final generation = _styleGeneration;
 
     try {
-      final dimmed = _hasActiveRouteHighlight;
+      final itineraryActive = _isItineraryActive;
+      final vehicleFocusOnly = _isVehicleFocusOnly;
+      final focusModeChanged = _lastItineraryActive != itineraryActive ||
+          _lastVehicleFocusOnly != vehicleFocusOnly;
+
       if (!identical(_lastShapes, widget.shapes) ||
-          _lastShapesDimmed != dimmed ||
+          focusModeChanged ||
           _lastShapesBrightness != widget.brightness) {
         final shapesBundle = buildShapesGeoJson(
           widget.shapes,
           _isLight,
-          dimmed: dimmed,
+          dimmed: vehicleFocusOnly,
+          hideAll: itineraryActive,
         );
         await controller.setGeoJsonSource(
           _MapIds.majorRoutesSource,
@@ -1018,14 +1063,17 @@ class TransitMapViewState extends State<TransitMapView> {
           shapesBundle.minor,
         );
         _lastShapes = widget.shapes;
-        _lastShapesDimmed = dimmed;
         _lastShapesBrightness = widget.brightness;
       }
 
       if (!identical(_lastStops, widget.stops) ||
-          _lastSelectedStopId != widget.selectedStopId) {
-        final stopsBundle =
-            buildStopsGeoJson(widget.stops, widget.selectedStopId);
+          _lastSelectedStopId != widget.selectedStopId ||
+          focusModeChanged) {
+        final stopsBundle = buildStopsGeoJson(
+          widget.stops,
+          widget.selectedStopId,
+          hideAll: itineraryActive,
+        );
         await controller.setGeoJsonSource(
           _MapIds.majorStopsSource,
           stopsBundle.major,
@@ -1069,6 +1117,10 @@ class TransitMapViewState extends State<TransitMapView> {
           itineraryBundle.transitLines,
         );
         await controller.setGeoJsonSource(
+          _MapIds.itineraryStopsSource,
+          itineraryBundle.itineraryStops,
+        );
+        await controller.setGeoJsonSource(
           _MapIds.itineraryPinsSource,
           itineraryBundle.tripPins,
         );
@@ -1086,9 +1138,14 @@ class TransitMapViewState extends State<TransitMapView> {
       }
 
       if (!identical(_lastVehicles, widget.vehicles) ||
-          _lastSelectedVehicleId != widget.selectedVehicleId) {
-        final vehiclesBundle =
-            buildVehiclesGeoJson(widget.vehicles, widget.selectedVehicleId);
+          _lastSelectedVehicleId != widget.selectedVehicleId ||
+          focusModeChanged) {
+        final vehiclesBundle = buildVehiclesGeoJson(
+          widget.vehicles,
+          widget.selectedVehicleId,
+          hideAll: itineraryActive,
+          onlySelected: vehicleFocusOnly,
+        );
         // Pastikan sprite warna terdaftar sebelum source kendaraan di-update.
         await _ensureSpritesRegistered(
           controller,
@@ -1108,6 +1165,9 @@ class TransitMapViewState extends State<TransitMapView> {
         _lastVehicles = widget.vehicles;
         _lastSelectedVehicleId = widget.selectedVehicleId;
       }
+
+      _lastItineraryActive = itineraryActive;
+      _lastVehicleFocusOnly = vehicleFocusOnly;
     } catch (_) {
       // Abaikan error transien bila style sedang berpindah saat tick kendaraan tiba.
     }
