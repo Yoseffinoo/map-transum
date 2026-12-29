@@ -37,6 +37,26 @@ class TestWorkflowContracts(unittest.TestCase):
         self.assertIn("'plugins/**'", text)
         self.assertIn("'assets/fonts/**'", text)
 
+    def test_build_apk_uses_modern_actions_and_runner_android_sdk(self) -> None:
+        text = BUILD_APK_WF.read_text(encoding="utf-8")
+        for legacy in (
+            "android-actions/setup-android@v3",
+            "actions/setup-node@v4",
+            "actions/setup-java@v4",
+            "gradle/actions/setup-gradle@v4",
+            "actions/upload-artifact@v4",
+        ):
+            self.assertNotIn(legacy, text)
+        for current in (
+            "actions/setup-node@v7",
+            "actions/setup-java@v6",
+            "gradle/actions/setup-gradle@v6",
+            "actions/upload-artifact@v7",
+            "ANDROID_HOME",
+            "sdkmanager",
+        ):
+            self.assertIn(current, text)
+
 
 if __name__ == "__main__":
     unittest.main()
