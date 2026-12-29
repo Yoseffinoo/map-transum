@@ -1,6 +1,13 @@
 name: Release Transit Data
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'pipeline/**'
+      - 'tests/pipeline/**'
+      - '.github/workflows/release-data.yml'
   schedule:
     # Setiap Senin pukul 02:00 WIB (Minggu 19:00 UTC)
     - cron: "0 19 * * 0"
@@ -30,7 +37,7 @@ jobs:
 
     steps:
       - name: Checkout repositori
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Siapkan Python 3.13
         uses: actions/setup-python@v5
@@ -41,7 +48,7 @@ jobs:
         run: python -m unittest discover -s tests/pipeline -v
 
       - name: Pasang go-pmtiles v1.31.2
-        if: ${{ !inputs.skip_pmtiles }}
+        if: ${{ inputs.skip_pmtiles != true }}
         run: |
           curl -fsSL "https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/go-pmtiles_${PMTILES_VERSION}_Linux_x86_64.tar.gz" \
             -o /tmp/go-pmtiles.tar.gz
@@ -78,7 +85,7 @@ jobs:
             fi
             echo "build_key=${PREV_BUILD}" >> "$GITHUB_OUTPUT"
           else
-            KEY="$(python -c 'import json, urllib.request; data = json.load(urllib.request.urlopen("https://build-metadata.protomaps.dev/builds.json", timeout=30)); print(sorted(b["key"] for b in data)[-1])')"
+            KEY="$(python -c 'import json, urllib.request; req = urllib.request.Request("https://build-metadata.protomaps.dev/builds.json", headers={"User-Agent": "transum-map-ci/1.0"}); data = json.load(urllib.request.urlopen(req, timeout=30)); print(sorted(b["key"] for b in data)[-1])')"
             echo "Build Protomaps terbaru: ${KEY}"
             pmtiles extract "https://build.protomaps.com/${KEY}" dist/jabodetabek.pmtiles \
               --bbox="${BBOX}" --maxzoom="${MAXZOOM}"
