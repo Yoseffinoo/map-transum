@@ -38,6 +38,8 @@ class TestWorkflowContracts(unittest.TestCase):
         text = BUILD_APK_WF.read_text(encoding="utf-8")
         self.assertIn("'plugins/**'", text)
         self.assertIn("'assets/fonts/**'", text)
+        self.assertIn("'babel.config.js'", text)
+        self.assertIn("'metro.config.js'", text)
 
     def test_build_apk_uses_modern_actions_and_runner_android_sdk(self) -> None:
         text = BUILD_APK_WF.read_text(encoding="utf-8")

@@ -40,7 +40,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['scripts/**/*.mjs', 'plugins/**/*.js', '*.mjs', 'babel.config.js', 'metro.config.js'],
+    files: ['scripts/**/*.mjs', 'plugins/**/*.js', '*.mjs', 'metro.config.js'],
     languageOptions: {
       globals: {
         ...globals.node,
