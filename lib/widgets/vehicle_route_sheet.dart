@@ -246,17 +246,21 @@ class VehicleRouteSheet extends StatelessWidget {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: <Widget>[
-                          Text(
-                            'Pemberhentian ke Depan',
-                            style: theme.textTheme.titleMedium,
+                          Expanded(
+                            child: Text(
+                              'Pemberhentian ke Depan',
+                              style: theme.textTheme.titleMedium,
+                            ),
                           ),
-                          if (upcomingStops.isNotEmpty)
+                          if (upcomingStops.isNotEmpty) ...<Widget>[
+                            const SizedBox(width: TransumSpacing.sm),
                             Text(
                               '${upcomingStops.length} pemberhentian',
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: ext.textMuted,
                               ),
                             ),
+                          ],
                         ],
                       ),
                     ],

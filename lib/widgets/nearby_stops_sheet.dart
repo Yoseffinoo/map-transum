@@ -222,9 +222,13 @@ class NearbyStopsSheet extends StatelessWidget {
                         const SizedBox(height: 2),
                         Row(
                           children: <Widget>[
-                            Text(
-                              modeStyle.label,
-                              style: theme.textTheme.bodySmall,
+                            Flexible(
+                              child: Text(
+                                modeStyle.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall,
+                              ),
                             ),
                             if (selectedStopDistanceMeters != null) ...<Widget>[
                               const SizedBox(width: TransumSpacing.sm),
@@ -503,10 +507,14 @@ class _NearbyStopCard extends StatelessWidget {
                           ),
                           Row(
                             children: <Widget>[
-                              Text(
-                                modeStyle.label,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: ext.textMuted,
+                              Flexible(
+                                child: Text(
+                                  modeStyle.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: ext.textMuted,
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: TransumSpacing.sm),

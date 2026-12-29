@@ -334,10 +334,13 @@ class SettingsSheet extends StatelessWidget {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: <Widget>[
-                              Text(
-                                'Mengunduh dan memverifikasi...',
-                                style: theme.textTheme.bodySmall,
+                              Expanded(
+                                child: Text(
+                                  'Mengunduh dan memverifikasi...',
+                                  style: theme.textTheme.bodySmall,
+                                ),
                               ),
+                              const SizedBox(width: TransumSpacing.sm),
                               Text(
                                 '$progressPercent%',
                                 style: theme.textTheme.labelMedium?.copyWith(
@@ -478,14 +481,17 @@ class _SettingsSectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ext = context.transumTheme;
-    return Container(
-      padding: const EdgeInsets.all(TransumSpacing.md),
-      decoration: BoxDecoration(
-        color: ext.surface,
+    return Material(
+      color: ext.surface,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(TransumRadius.md),
-        border: Border.all(color: ext.borderSubtle),
+        side: BorderSide(color: ext.borderSubtle),
       ),
-      child: child,
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(TransumSpacing.md),
+        child: child,
+      ),
     );
   }
 }

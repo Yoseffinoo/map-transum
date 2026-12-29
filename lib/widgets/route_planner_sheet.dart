@@ -429,17 +429,23 @@ class _RoutePlannerSheetState extends State<RoutePlannerSheet> {
                 ],
               ),
               const SizedBox(height: TransumSpacing.sm),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  Text(
-                    'Total jalan kaki ${formatDistance(itinerary.totalWalkMeters)}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: ext.textMuted,
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: TransumSpacing.sm,
+                  runSpacing: TransumSpacing.xs,
+                  children: <Widget>[
+                    Text(
+                      'Total jalan kaki ${formatDistance(itinerary.totalWalkMeters)}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: ext.textMuted,
+                      ),
                     ),
-                  ),
-                  FreshnessBadge(freshness: itinerary.freshness, compact: true),
-                ],
+                    FreshnessBadge(freshness: itinerary.freshness, compact: true),
+                  ],
+                ),
               ),
             ],
           ),
@@ -768,20 +774,26 @@ class _ItinerarySummaryCard extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: TransumSpacing.sm),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: <Widget>[
-                    Text(
-                      'Jalan kaki ${formatDistance(itinerary.totalWalkMeters)}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: ext.textMuted,
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: TransumSpacing.sm,
+                    runSpacing: TransumSpacing.xs,
+                    children: <Widget>[
+                      Text(
+                        'Jalan kaki ${formatDistance(itinerary.totalWalkMeters)}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: ext.textMuted,
+                        ),
                       ),
-                    ),
-                    FreshnessBadge(
-                      freshness: itinerary.freshness,
-                      compact: true,
-                    ),
-                  ],
+                      FreshnessBadge(
+                        freshness: itinerary.freshness,
+                        compact: true,
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -1022,10 +1034,12 @@ class _TransitTimelineSection extends StatelessWidget {
                                 color: ext.textSecondary,
                               ),
                               const SizedBox(width: TransumSpacing.xs),
-                              Text(
-                                'Lihat $displayedCount pemberhentian (${formatDurationSec(leg.durationSec)})',
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  color: ext.textSecondary,
+                              Flexible(
+                                child: Text(
+                                  'Lihat $displayedCount pemberhentian (${formatDurationSec(leg.durationSec)})',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: ext.textSecondary,
+                                  ),
                                 ),
                               ),
                             ],
