@@ -37,6 +37,7 @@ abstract final class _MapIds {
   static const String vehicleRouteCasingLayer = 'vehicle-route-casing';
   static const String vehicleRouteLineLayer = 'vehicle-route-line';
   static const String vehicleRouteStopsLayer = 'vehicle-route-stops-circle';
+  static const String vehicleRouteStopsLabelLayer = 'vehicle-route-stops-label';
 
   static const String majorStopsCircleLayer = 'major-stops-circle';
   static const String majorStopsSelectedLayer = 'major-stops-selected-circle';
@@ -496,7 +497,152 @@ class TransitMapViewState extends State<TransitMapView> {
         enableInteraction: false,
       );
 
-      // 2. Highlight rute hasil Trip Planner A ke B beserta titik pemberhentiannya.
+      // 2. Seluruh layer halte dan cluster (di atas jalur rel, di bawah rute aktif dan kendaraan).
+      await controller.addCircleLayer(
+        _MapIds.majorStopsSource,
+        _MapIds.majorStopsCircleLayer,
+        CircleLayerProperties(
+          circleRadius: const <Object>[
+            'interpolate',
+            <Object>['linear'],
+            <Object>['zoom'],
+            13,
+            3.8,
+            15,
+            5.2,
+            17,
+            6.4,
+          ],
+          circleColor: surfaceHex,
+          circleStrokeWidth: 2.2,
+          circleStrokeColor: <Object>[
+            'case',
+            <Object>[
+              '==',
+              <Object>['get', 'passThrough'],
+              1,
+            ],
+            warningHex,
+            const <Object>['get', 'color'],
+          ],
+        ),
+        minzoom: 13.0,
+      );
+      await controller.addCircleLayer(
+        _MapIds.majorStopsSource,
+        _MapIds.majorStopsSelectedLayer,
+        CircleLayerProperties(
+          circleRadius: 8.5,
+          circleColor: const <Object>['get', 'color'],
+          circleStrokeWidth: 3.0,
+          circleStrokeColor: surfaceHex,
+        ),
+        minzoom: 13.0,
+        filter: const <Object>[
+          '==',
+          <Object>['get', 'selected'],
+          1,
+        ],
+      );
+      await controller.addSymbolLayer(
+        _MapIds.majorStopsSource,
+        _MapIds.majorStopsLabelLayer,
+        SymbolLayerProperties(
+          textField: const <Object>['get', 'name'],
+          textFont: const <String>['NotoSansRegular'],
+          textSize: 11.0,
+          textOffset: const <double>[0, 1.15],
+          textAnchor: 'top',
+          textMaxWidth: 10.0,
+          textAllowOverlap: false,
+          textColor: textHex,
+          textHaloColor: surfaceHex,
+          textHaloWidth: 1.5,
+        ),
+        minzoom: 13.4,
+      );
+      await controller.addCircleLayer(
+        _MapIds.minorStopsSource,
+        _MapIds.minorStopsClusterCircleLayer,
+        CircleLayerProperties(
+          circleRadius: const <Object>[
+            'step',
+            <Object>['get', 'point_count'],
+            11,
+            10,
+            14,
+            30,
+            17,
+          ],
+          circleColor: mikrotransHex,
+          circleStrokeWidth: 2.0,
+          circleStrokeColor: surfaceHex,
+        ),
+        minzoom: TransumMapZoom.minorRoutesAndStopsMin,
+        filter: const <Object>['has', 'point_count'],
+      );
+      await controller.addSymbolLayer(
+        _MapIds.minorStopsSource,
+        _MapIds.minorStopsClusterCountLayer,
+        const SymbolLayerProperties(
+          textField: <Object>['get', 'point_count_abbreviated'],
+          textFont: <String>['NotoSansMedium'],
+          textSize: 11.5,
+          textAllowOverlap: true,
+          textColor: '#FFFFFF',
+        ),
+        minzoom: TransumMapZoom.minorRoutesAndStopsMin,
+        filter: const <Object>['has', 'point_count'],
+      );
+      await controller.addCircleLayer(
+        _MapIds.minorStopsSource,
+        _MapIds.minorStopsUnclusteredLayer,
+        CircleLayerProperties(
+          circleRadius: 4.0,
+          circleColor: surfaceHex,
+          circleStrokeWidth: 1.6,
+          circleStrokeColor: <Object>[
+            'case',
+            <Object>[
+              '==',
+              <Object>['get', 'passThrough'],
+              1,
+            ],
+            warningHex,
+            const <Object>['get', 'color'],
+          ],
+        ),
+        minzoom: TransumMapZoom.minorRoutesAndStopsMin,
+        filter: const <Object>[
+          '!',
+          <Object>['has', 'point_count'],
+        ],
+      );
+      await controller.addCircleLayer(
+        _MapIds.minorStopsSource,
+        _MapIds.minorStopsSelectedLayer,
+        CircleLayerProperties(
+          circleRadius: 7.5,
+          circleColor: const <Object>['get', 'color'],
+          circleStrokeWidth: 2.4,
+          circleStrokeColor: surfaceHex,
+        ),
+        minzoom: TransumMapZoom.minorRoutesAndStopsMin,
+        filter: const <Object>[
+          'all',
+          <Object>[
+            '!',
+            <Object>['has', 'point_count'],
+          ],
+          <Object>[
+            '==',
+            <Object>['get', 'selected'],
+            1,
+          ],
+        ],
+      );
+
+      // 3. Highlight rute kendaraan dan itinerary, halte fokus, pin, serta lokasi pengguna.
       await controller.addLineLayer(
         _MapIds.itineraryWalkSource,
         _MapIds.itineraryWalkLayer,
@@ -528,6 +674,28 @@ class TransitMapViewState extends State<TransitMapView> {
           lineJoin: 'round',
           lineColor: <Object>['get', 'color'],
           lineWidth: 6.5,
+        ),
+        enableInteraction: false,
+      );
+      await controller.addLineLayer(
+        _MapIds.vehicleRouteLineSource,
+        _MapIds.vehicleRouteCasingLayer,
+        LineLayerProperties(
+          lineCap: 'round',
+          lineJoin: 'round',
+          lineColor: surfaceHex,
+          lineWidth: 9.5,
+        ),
+        enableInteraction: false,
+      );
+      await controller.addLineLayer(
+        _MapIds.vehicleRouteLineSource,
+        _MapIds.vehicleRouteLineLayer,
+        const LineLayerProperties(
+          lineCap: 'round',
+          lineJoin: 'round',
+          lineColor: <Object>['get', 'color'],
+          lineWidth: 5.5,
         ),
         enableInteraction: false,
       );
@@ -572,30 +740,6 @@ class TransitMapViewState extends State<TransitMapView> {
         ],
         enableInteraction: false,
       );
-
-      // 3. Highlight rute kendaraan terpilih beserta titik halte ke depan.
-      await controller.addLineLayer(
-        _MapIds.vehicleRouteLineSource,
-        _MapIds.vehicleRouteCasingLayer,
-        LineLayerProperties(
-          lineCap: 'round',
-          lineJoin: 'round',
-          lineColor: surfaceHex,
-          lineWidth: 9.5,
-        ),
-        enableInteraction: false,
-      );
-      await controller.addLineLayer(
-        _MapIds.vehicleRouteLineSource,
-        _MapIds.vehicleRouteLineLayer,
-        const LineLayerProperties(
-          lineCap: 'round',
-          lineJoin: 'round',
-          lineColor: <Object>['get', 'color'],
-          lineWidth: 5.5,
-        ),
-        enableInteraction: false,
-      );
       await controller.addCircleLayer(
         _MapIds.vehicleRouteStopsSource,
         _MapIds.vehicleRouteStopsLayer,
@@ -615,173 +759,35 @@ class TransitMapViewState extends State<TransitMapView> {
           circleStrokeColor: const <Object>['get', 'color'],
         ),
       );
-
-      // 4. Halte utama (rel + TJ BRT) disembunyikan di bawah zoom 13.
-      await controller.addCircleLayer(
-        _MapIds.majorStopsSource,
-        _MapIds.majorStopsCircleLayer,
-        CircleLayerProperties(
-          circleRadius: const <Object>[
-            'interpolate',
-            <Object>['linear'],
-            <Object>['zoom'],
-            13,
-            4.2,
-            15,
-            5.8,
-            17,
-            7.0,
-          ],
-          circleColor: <Object>[
-            'case',
-            <Object>[
-              '==',
-              <Object>['get', 'passThrough'],
-              1,
-            ],
-            surfaceHex,
-            const <Object>['get', 'color'],
-          ],
-          circleStrokeWidth: 1.8,
-          circleStrokeColor: <Object>[
-            'case',
-            <Object>[
-              '==',
-              <Object>['get', 'passThrough'],
-              1,
-            ],
-            warningHex,
-            surfaceHex,
-          ],
-        ),
-        minzoom: 13.0,
-      );
-      await controller.addCircleLayer(
-        _MapIds.majorStopsSource,
-        _MapIds.majorStopsSelectedLayer,
-        CircleLayerProperties(
-          circleRadius: 8.5,
-          circleColor: const <Object>['get', 'color'],
-          circleStrokeWidth: 3.0,
-          circleStrokeColor: surfaceHex,
-        ),
-        minzoom: 13.0,
-        filter: const <Object>[
-          '==',
-          <Object>['get', 'selected'],
-          1,
-        ],
-      );
       await controller.addSymbolLayer(
-        _MapIds.majorStopsSource,
-        _MapIds.majorStopsLabelLayer,
+        _MapIds.vehicleRouteStopsSource,
+        _MapIds.vehicleRouteStopsLabelLayer,
         SymbolLayerProperties(
           textField: const <Object>['get', 'name'],
-          textFont: const <String>['NotoSansRegular'],
+          textFont: const <String>['NotoSansMedium'],
           textSize: 11.0,
-          textOffset: const <double>[0, 1.15],
+          textOffset: const <double>[0, 1.25],
           textAnchor: 'top',
-          textMaxWidth: 10.0,
-          textAllowOverlap: false,
           textColor: textHex,
           textHaloColor: surfaceHex,
-          textHaloWidth: 1.5,
+          textHaloWidth: 1.7,
+          textAllowOverlap: false,
         ),
-        minzoom: 13.4,
-      );
-
-      // 5. Halte lokal (Mikrotrans + Non-BRT) disembunyikan di bawah zoom 14.
-      await controller.addCircleLayer(
-        _MapIds.minorStopsSource,
-        _MapIds.minorStopsClusterCircleLayer,
-        CircleLayerProperties(
-          circleRadius: const <Object>[
-            'step',
-            <Object>['get', 'point_count'],
-            14,
-            10,
-            18,
-            30,
-            22,
-          ],
-          circleColor: mikrotransHex,
-          circleStrokeWidth: 2.0,
-          circleStrokeColor: surfaceHex,
-        ),
-        minzoom: TransumMapZoom.minorRoutesAndStopsMin,
-        filter: const <Object>['has', 'point_count'],
-      );
-      await controller.addSymbolLayer(
-        _MapIds.minorStopsSource,
-        _MapIds.minorStopsClusterCountLayer,
-        const SymbolLayerProperties(
-          textField: <Object>['get', 'point_count_abbreviated'],
-          textFont: <String>['NotoSansMedium'],
-          textSize: 11.5,
-          textAllowOverlap: true,
-          textColor: '#FFFFFF',
-        ),
-        minzoom: TransumMapZoom.minorRoutesAndStopsMin,
-        filter: const <Object>['has', 'point_count'],
-      );
-      await controller.addCircleLayer(
-        _MapIds.minorStopsSource,
-        _MapIds.minorStopsUnclusteredLayer,
-        CircleLayerProperties(
-          circleRadius: 4.8,
-          circleColor: <Object>[
-            'case',
-            <Object>[
-              '==',
-              <Object>['get', 'passThrough'],
-              1,
-            ],
-            surfaceHex,
-            const <Object>['get', 'color'],
-          ],
-          circleStrokeWidth: 1.6,
-          circleStrokeColor: <Object>[
-            'case',
-            <Object>[
-              '==',
-              <Object>['get', 'passThrough'],
-              1,
-            ],
-            warningHex,
-            surfaceHex,
-          ],
-        ),
-        minzoom: TransumMapZoom.minorRoutesAndStopsMin,
         filter: const <Object>[
-          '!',
-          <Object>['has', 'point_count'],
-        ],
-      );
-      await controller.addCircleLayer(
-        _MapIds.minorStopsSource,
-        _MapIds.minorStopsSelectedLayer,
-        CircleLayerProperties(
-          circleRadius: 7.5,
-          circleColor: const <Object>['get', 'color'],
-          circleStrokeWidth: 2.4,
-          circleStrokeColor: surfaceHex,
-        ),
-        minzoom: TransumMapZoom.minorRoutesAndStopsMin,
-        filter: const <Object>[
-          'all',
+          'any',
           <Object>[
-            '!',
-            <Object>['has', 'point_count'],
+            '==',
+            <Object>['get', 'isNext'],
+            1,
           ],
           <Object>[
             '==',
-            <Object>['get', 'selected'],
+            <Object>['get', 'isEndpoint'],
             1,
           ],
         ],
+        enableInteraction: false,
       );
-
-      // 6. Pin asal/tujuan trip planner dan titik GPS pengguna.
       await controller.addCircleLayer(
         _MapIds.itineraryPinsSource,
         _MapIds.itineraryPinsLayer,
@@ -815,7 +821,7 @@ class TransitMapViewState extends State<TransitMapView> {
         enableInteraction: false,
       );
 
-      // 7. Kendaraan tanpa panah arah: zoom out (< 13).
+      // 4. Seluruh layer kendaraan tanpa panah arah di urutan paling atas.
       await controller.addCircleLayer(
         _MapIds.vehiclesBusSource,
         _MapIds.vehiclesBusSelectedHaloLayer,

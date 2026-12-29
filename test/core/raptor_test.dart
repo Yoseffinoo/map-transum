@@ -317,6 +317,8 @@ void main() {
       final tjLeg = transitLegs[0];
       expect(tjLeg.fromStopSequence, 1);
       expect(tjLeg.toStopSequence, 3);
+      expect(tjLeg.boardShapeDistRatio, 0.0);
+      expect(tjLeg.alightShapeDistRatio, 1.0);
       expect(tjLeg.intermediateStops.length, 1);
       expect(tjLeg.intermediateStops.first.stopName, 'Senayan');
       expect(tjLeg.intermediateStops.first.arrivalSec, 29100);
@@ -328,6 +330,8 @@ void main() {
       final krlLeg = transitLegs[1];
       expect(krlLeg.fromStopSequence, 10);
       expect(krlLeg.toStopSequence, 12);
+      expect(krlLeg.boardShapeDistRatio, 0.0);
+      expect(krlLeg.alightShapeDistRatio, 1.0);
       expect(krlLeg.intermediateStops.length, 1);
       expect(krlLeg.intermediateStops.first.stopName, 'Stasiun Cikini');
       expect(krlLeg.intermediateStops.first.arrivalSec, 30450);
@@ -589,5 +593,223 @@ void main() {
       expect(arrived.isOneStopBeforeAlight, isFalse);
       expect(arrived.hasArrived, isTrue);
     });
+
+    test('planTrip memperluas radius otomatis ke 1500 m bila kosong pada 800 m', () async {
+      // Stop 1 berada ~1.3 km di selatan titik asal (-6.2117 -> -6.2000).
+      final snapshot = RoutingNetworkSnapshot(
+        stops: <StopRecord>[
+          _makeStop(1, 'Halte Selatan', -6.2117, 106.8200),
+          _makeStop(2, 'Halte Utara', -6.1850, 106.8200),
+        ],
+        routes: <RouteRecord>[
+          _makeRoute(1, TransitMode.tjBrt, '1', 3500),
+        ],
+        trips: const <TripRecord>[
+          TripRecord(
+            id: 100,
+            gtfsId: 'tj:ext100',
+            routeId: 1,
+            serviceId: 1,
+            shapeId: null,
+            headsign: 'Utara',
+            directionId: 0,
+            startSec: 28800,
+            endSec: 29400,
+            isFrequencyBased: false,
+          ),
+        ],
+        stopTimes: const <StopTimeRecord>[
+          StopTimeRecord(
+            tripId: 100,
+            stopSequence: 1,
+            stopId: 1,
+            arrivalSec: 28800,
+            departureSec: 28800,
+            pickupType: 0,
+            dropOffType: 0,
+            shapeDistRatio: 0.0,
+            timepoint: 1,
+          ),
+          StopTimeRecord(
+            tripId: 100,
+            stopSequence: 2,
+            stopId: 2,
+            arrivalSec: 29400,
+            departureSec: 29400,
+            pickupType: 0,
+            dropOffType: 0,
+            shapeDistRatio: 1.0,
+            timepoint: 1,
+          ),
+        ],
+        frequencies: const <FrequencyRecord>[],
+        transfers: const <TransferRecord>[],
+        shapes: const <ShapePolylineEntry>[],
+      );
+
+      // computeRaptorItineraries langsung tetap mematuhi batas ketat 800 m.
+      final strictResult = computeRaptorItineraries(
+        RaptorComputeRequest(
+          snapshot: snapshot,
+          origin: const TripEndpoint(
+            label: 'Asal Jauh',
+            latitude: -6.2000,
+            longitude: 106.8200,
+          ),
+          destination: const TripEndpoint(
+            label: 'Halte Utara',
+            latitude: -6.1850,
+            longitude: 106.8200,
+            stopId: 2,
+          ),
+          departureSec: 27000,
+        ),
+      );
+      expect(strictResult, isEmpty);
+
+      // planTrip memperluas radius otomatis dan menandai usedExtendedWalkRadius=true.
+      final repo = _FakeSnapshotRepo(snapshot);
+      final departureMs = DateTime.utc(2026, 12, 28, 0, 30).millisecondsSinceEpoch;
+      final expandedResult = await planTrip(
+        repo,
+        const PlanTripParams(
+          origin: TripEndpoint(
+            label: 'Asal Jauh',
+            latitude: -6.2000,
+            longitude: 106.8200,
+          ),
+          destination: TripEndpoint(
+            label: 'Halte Utara',
+            latitude: -6.1850,
+            longitude: 106.8200,
+            stopId: 2,
+          ),
+        ).withDeparture(departureMs),
+        useIsolate: false,
+      );
+      expect(expandedResult.length, 1);
+      expect(expandedResult.first.usedExtendedWalkRadius, isTrue);
+    });
   });
+}
+
+extension on PlanTripParams {
+  PlanTripParams withDeparture(int departureMs) {
+    return PlanTripParams(
+      origin: origin,
+      destination: destination,
+      departureMs: departureMs,
+      modes: modes,
+      maxTransfers: maxTransfers,
+      maxTransferWalkMeters: maxTransferWalkMeters,
+      maxAccessWalkMeters: maxAccessWalkMeters,
+      maxEgressWalkMeters: maxEgressWalkMeters,
+      maxItineraries: maxItineraries,
+      allowRadiusExpansion: allowRadiusExpansion,
+    );
+  }
+}
+
+class _FakeSnapshotRepo implements TransitRepository {
+  _FakeSnapshotRepo(this._snapshot);
+
+  final RoutingNetworkSnapshot _snapshot;
+
+  @override
+  Future<RoutingNetworkSnapshot> getRoutingSnapshotForDate(
+    RoutingSnapshotQuery params,
+  ) async {
+    return _snapshot;
+  }
+
+  @override
+  Future<void> close() async {}
+
+  @override
+  Future<List<VehicleEstimate>> estimateVehiclesInBounds(TransitFeedQuery params) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<int>> getActiveServiceIds(int dateYyyymmdd, int weekdayBit) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<ActiveTripForEstimation>> getActiveTripsInBounds(
+    TransitFeedQuery params,
+  ) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<AgencyRecord>> getAgencies() {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<Map<String, String>> getMeta() {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<NearbyStopRecord>> getNearbyStops(NearbyStopsQuery params) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<StopDeparture>> getNextDeparturesForStop(
+    NextDeparturesQuery params,
+  ) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<RouteRecord?> getRouteById(int routeId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<RouteRecord>> getRoutes({List<TransitMode>? modes}) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<ShapeRecord?> getShapeById(int shapeId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<ShapeRecord>> getShapesInBounds(ShapesInBoundsQuery params) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<StopRecord?> getStopById(int stopId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<StopRecord>> getStopsInBounds(StopsInBoundsQuery params) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<TransferRecord>> getTransfersFromStops(List<int> stopIds) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<UpcomingStop>> getUpcomingStopsForTrip({
+    required int tripId,
+    required int fromStopSequence,
+    required int nowMs,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<StopRecord>> searchStops(String query, {int limit = 25}) {
+    throw UnimplementedError();
+  }
 }

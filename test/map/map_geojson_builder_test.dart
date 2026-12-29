@@ -187,9 +187,49 @@ void main() {
       1,
     );
     expect(
+      (stops[0]['properties']! as Map<String, dynamic>)['isEndpoint'],
+      0,
+    );
+    expect(
       (stops[1]['properties']! as Map<String, dynamic>)['isNext'],
       0,
     );
+    expect(
+      (stops[1]['properties']! as Map<String, dynamic>)['isEndpoint'],
+      1,
+    );
+
+    const singleDetail = VehicleRouteDetail(
+      vehicle: train,
+      encodedPolyline: '_p~iF~ps|U_ulLnnqC',
+      upcomingStops: <UpcomingStop>[
+        UpcomingStop(
+          stopId: 30,
+          stopName: 'Senayan Mastercard',
+          stopSequence: 8,
+          lat: -6.224,
+          lon: 106.801,
+          arrivalSec: 36000,
+          departureSec: 36020,
+          isPassThroughOnly: false,
+        ),
+      ],
+    );
+    final singleBundle = buildVehicleRouteHighlightGeoJson(singleDetail);
+    final singleStops =
+        singleBundle.stops['features']! as List<Map<String, dynamic>>;
+    expect(
+      (singleStops.first['properties']! as Map<String, dynamic>)['isNext'],
+      1,
+    );
+    expect(
+      (singleStops.first['properties']! as Map<String, dynamic>)['isEndpoint'],
+      1,
+    );
+
+    final emptyBundle = buildVehicleRouteHighlightGeoJson(null);
+    expect(emptyBundle.line['features'], isEmpty);
+    expect(emptyBundle.stops['features'], isEmpty);
   });
 
   test('buildStopsGeoJson memisahkan halte utama dan lokal', () {
@@ -547,5 +587,163 @@ void main() {
     expect(alightProps['kind'], 'alight');
     expect(alightProps['label'], 'Bundaran HI');
     expect(alightProps['isMajor'], 1);
+  });
+
+  test(
+      'slicePolylineForLeg memotong berdasarkan rasio dan fallback indeks terdekat',
+      () {
+    final line = <List<double>>[
+      <double>[106.8, -6.1],
+      <double>[106.8, -6.2],
+      <double>[106.8, -6.3],
+    ];
+
+    final midSlice = slicePolylineForLeg(
+      line,
+      startRatio: 0.25,
+      endRatio: 0.75,
+      fromLat: -6.1502,
+      fromLon: 106.8,
+      toLat: -6.2502,
+      toLon: 106.8,
+    );
+    expect(midSlice.first[1], closeTo(-6.1502, 1e-4));
+    expect(midSlice.last[1], closeTo(-6.2502, 1e-4));
+    expect(midSlice.any((pt) => (pt[1] - (-6.2)).abs() < 1e-3), isTrue);
+    expect(midSlice.last[1], greaterThan(-6.26));
+
+    // Fallback tanpa rasio menggunakan indeks terdekat mulai startIdx.
+    final fallbackLine = <List<double>>[
+      <double>[106.820, -6.170],
+      <double>[106.825, -6.175],
+      <double>[106.830, -6.180],
+      <double>[106.835, -6.185],
+    ];
+    final fallbackSlice = slicePolylineForLeg(
+      fallbackLine,
+      startRatio: null,
+      endRatio: null,
+      fromLat: -6.1751,
+      fromLon: 106.8251,
+      toLat: -6.1801,
+      toLon: 106.8301,
+    );
+    expect(fallbackSlice.length, greaterThanOrEqualTo(2));
+    expect(fallbackSlice.first[1], closeTo(-6.1751, 1e-4));
+    expect(fallbackSlice.last[1], closeTo(-6.1801, 1e-4));
+    expect(fallbackSlice.last[1], greaterThan(-6.182));
+
+    // Titik sangat dekat (hasil indeks tunggal) tetap mengembalikan 2 titik valid.
+    final closeSlice = slicePolylineForLeg(
+      fallbackLine,
+      startRatio: 0.5,
+      endRatio: 0.5,
+      fromLat: -6.175,
+      fromLon: 106.825,
+      toLat: -6.1752,
+      toLon: 106.8252,
+    );
+    expect(closeSlice.length, 2);
+    expect(closeSlice.first[1], closeTo(-6.175, 1e-4));
+    expect(closeSlice.last[1], closeTo(-6.1752, 1e-4));
+  });
+
+  test(
+      'buildItineraryGeoJson memakai walkingCoordinates OSRM dan fallback 2 titik lurus saat null',
+      () {
+    const osrmWalk = <List<double>>[
+      <double>[106.8260, -6.1750],
+      <double>[106.8264, -6.1755],
+      <double>[106.8270, -6.1760],
+    ];
+    // Encode 3 titik (38.5, -120.2), (40.7, -120.95), (43.252, -126.453).
+    const fullPolyline = '_p~iF~ps|U_ulLnnqC_mqNvxq`@';
+    const itinerary = Itinerary(
+      id: 'itin-hybrid',
+      departureSec: 36000,
+      arrivalSec: 36900,
+      totalDurationSec: 900,
+      totalWalkMeters: 140,
+      totalFareIdr: 3500,
+      transferCount: 0,
+      legs: <ItineraryLeg>[
+        WalkLeg(
+          fromName: 'Asal',
+          toName: 'Halte A',
+          fromLat: -6.1750,
+          fromLon: 106.8260,
+          toLat: -6.1760,
+          toLon: 106.8270,
+          distanceMeters: 140,
+          durationSec: 120,
+          walkingCoordinates: osrmWalk,
+        ),
+        WalkLeg(
+          fromName: 'Halte B',
+          toName: 'Tujuan',
+          fromLat: -6.1900,
+          fromLon: 106.8200,
+          toLat: -6.1910,
+          toLon: 106.8210,
+          distanceMeters: 150,
+          durationSec: 130,
+        ),
+        TransitLeg(
+          mode: TransitMode.krl,
+          routeId: 2,
+          routeGtfsId: 'R2',
+          routeShortName: 'Bogor',
+          routeLongName: 'Bogor - Kota',
+          routeColor: '#D71920',
+          headsign: 'Jakarta Kota',
+          tripId: 22,
+          fromStopId: 1,
+          fromStopName: 'Halte A',
+          fromStopSequence: 1,
+          fromLat: 38.5,
+          fromLon: -120.2,
+          toStopId: 2,
+          toStopName: 'Halte B',
+          toStopSequence: 2,
+          toLat: 40.7,
+          toLon: -120.95,
+          departureSec: 36120,
+          arrivalSec: 36900,
+          durationSec: 780,
+          stopCount: 1,
+          baseFareIdr: 3500,
+          encodedPolyline: fullPolyline,
+          isFrequencyBased: false,
+          boardShapeDistRatio: 0.0,
+          alightShapeDistRatio: 0.25,
+        ),
+      ],
+    );
+
+    final bundle = buildItineraryGeoJson(itinerary, null, null);
+    final walkFeatures =
+        bundle.walkLines['features']! as List<Map<String, dynamic>>;
+    expect(walkFeatures.length, 2);
+
+    final osrmGeom = walkFeatures[0]['geometry']! as Map<String, dynamic>;
+    final osrmCoords = osrmGeom['coordinates']! as List<List<double>>;
+    expect(osrmCoords.length, 3);
+    expect(osrmCoords[1][0], closeTo(106.8264, 1e-6));
+
+    final straightGeom = walkFeatures[1]['geometry']! as Map<String, dynamic>;
+    final straightCoords = straightGeom['coordinates']! as List<List<double>>;
+    expect(straightCoords.length, 2);
+    expect(straightCoords[0], <double>[106.8200, -6.1900]);
+    expect(straightCoords[1], <double>[106.8210, -6.1910]);
+
+    final transitFeatures =
+        bundle.transitLines['features']! as List<Map<String, dynamic>>;
+    final transitGeom =
+        transitFeatures.first['geometry']! as Map<String, dynamic>;
+    final transitCoords = transitGeom['coordinates']! as List<List<double>>;
+    final fullCoords = decodePolylineToLngLat(fullPolyline);
+    expect(transitCoords.first[0], closeTo(fullCoords.first[0], 1e-5));
+    expect(transitCoords.first[1], closeTo(fullCoords.first[1], 1e-5));
+    expect(transitCoords.last[0], isNot(closeTo(fullCoords.last[0], 0.1)));
   });
 }

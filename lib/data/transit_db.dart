@@ -1019,6 +1019,37 @@ class SqliteTransitRepository implements TransitRepository {
     return upcoming;
   }
 
+  // Mengambil interval headway aktif (detik) untuk trip berbasis frekuensi pada waktu nowMs.
+  Future<int?> getActiveHeadwayForTrip(int tripId, int nowMs) async {
+    final freqRows = await _db.queryAll(
+      'SELECT start_sec, end_sec, headway_sec FROM frequencies WHERE trip_id = ? ORDER BY start_sec ASC',
+      <Object?>[tripId],
+    );
+    if (freqRows.isEmpty) {
+      return null;
+    }
+    final jst = getJakartaServiceTime(nowMs);
+    int? fallbackHeadway;
+    for (final targetSec in <int>[
+      jst.secondsSinceMidnight,
+      jst.prevServiceSeconds,
+    ]) {
+      for (final row in freqRows) {
+        final headway = _asInt(row['headway_sec']);
+        if (headway <= 0) {
+          continue;
+        }
+        fallbackHeadway ??= headway;
+        final start = _asInt(row['start_sec']);
+        final end = _asInt(row['end_sec']);
+        if (targetSec >= start && targetSec <= end) {
+          return headway;
+        }
+      }
+    }
+    return fallbackHeadway;
+  }
+
   @override
   Future<List<int>> getActiveServiceIds(
     int dateYyyymmdd,

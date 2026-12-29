@@ -3,6 +3,7 @@
 
 import 'dart:math' as math;
 
+import '../data/transit_db.dart';
 import '../models/transit_models.dart';
 import '../routing/haversine.dart';
 import 'polyline.dart';
@@ -581,6 +582,8 @@ class ScheduleFeedProvider implements TransitFeedProvider {
   final Map<int, DecodedPolyline> _polylineCache = <int, DecodedPolyline>{};
   final Map<int, String> _shapePolylineCache = <int, String>{};
   final Map<int, int> _tripShapeIdCache = <int, int>{};
+  final Map<int, List<FrequencyRecord>> _tripFrequenciesCache =
+      <int, List<FrequencyRecord>>{};
 
   @override
   DataFreshness get freshness => DataFreshness.scheduleEstimate;
@@ -607,6 +610,9 @@ class ScheduleFeedProvider implements TransitFeedProvider {
       final trip = activeTrips[i];
       _shapePolylineCache[trip.shapeId] = trip.encodedPolyline;
       _tripShapeIdCache[trip.tripId] = trip.shapeId;
+      if (trip.isFrequencyBased && trip.frequencies.isNotEmpty) {
+        _tripFrequenciesCache[trip.tripId] = trip.frequencies;
+      }
     }
 
     final raw = estimateVehiclesFromActiveTrips(
@@ -635,7 +641,9 @@ class ScheduleFeedProvider implements TransitFeedProvider {
     );
 
     var encodedPolyline = _lookupCachedPolyline(vehicle.tripId);
-    if (encodedPolyline == null) {
+    if (encodedPolyline == null ||
+        (vehicle.isFrequencyBased &&
+            !_tripFrequenciesCache.containsKey(vehicle.tripId))) {
       final routeBounds = _boundsAroundVehicle(vehicle);
       final trips = await _repository.getActiveTripsInBounds(
         TransitFeedQuery(
@@ -647,9 +655,23 @@ class ScheduleFeedProvider implements TransitFeedProvider {
       for (final trip in trips) {
         _shapePolylineCache[trip.shapeId] = trip.encodedPolyline;
         _tripShapeIdCache[trip.tripId] = trip.shapeId;
+        if (trip.isFrequencyBased && trip.frequencies.isNotEmpty) {
+          _tripFrequenciesCache[trip.tripId] = trip.frequencies;
+        }
         if (trip.tripId == vehicle.tripId) {
           encodedPolyline = trip.encodedPolyline;
         }
+      }
+    }
+
+    int? headwaySec;
+    if (vehicle.isFrequencyBased) {
+      headwaySec = _resolveHeadwaySec(vehicle.tripId, nowMs);
+      if (headwaySec == null && _repository is SqliteTransitRepository) {
+        headwaySec = await _repository.getActiveHeadwayForTrip(
+          vehicle.tripId,
+          nowMs,
+        );
       }
     }
 
@@ -657,7 +679,32 @@ class ScheduleFeedProvider implements TransitFeedProvider {
       vehicle: vehicle,
       encodedPolyline: encodedPolyline,
       upcomingStops: upcomingStops,
+      headwaySec: headwaySec,
     );
+  }
+
+  int? _resolveHeadwaySec(int tripId, int nowMs) {
+    final freqs = _tripFrequenciesCache[tripId];
+    if (freqs == null || freqs.isEmpty) {
+      return null;
+    }
+    final jst = getJakartaServiceTime(nowMs);
+    int? fallback;
+    for (final targetSec in <int>[
+      jst.secondsSinceMidnight,
+      jst.prevServiceSeconds,
+    ]) {
+      for (final fq in freqs) {
+        if (fq.headwaySec <= 0) {
+          continue;
+        }
+        fallback ??= fq.headwaySec;
+        if (targetSec >= fq.startSec && targetSec <= fq.endSec) {
+          return fq.headwaySec;
+        }
+      }
+    }
+    return fallback;
   }
 
   String? _lookupCachedPolyline(int tripId) {
@@ -681,5 +728,6 @@ class ScheduleFeedProvider implements TransitFeedProvider {
     _polylineCache.clear();
     _shapePolylineCache.clear();
     _tripShapeIdCache.clear();
+    _tripFrequenciesCache.clear();
   }
 }

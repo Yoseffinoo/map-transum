@@ -107,6 +107,58 @@ void main() {
       expect(poppedResult!.place?.name, 'Stasiun Dukuh Atas');
     },
   );
+
+  testWidgets(
+    'SearchScreen membedakan ikon hasil halte offline dan hasil alamat nominatim/photon',
+    (WidgetTester tester) async {
+      const results = <GeocodingResult>[
+        GeocodingResult(
+          id: 'stop:101',
+          name: 'Halte Senayan',
+          subtitle: 'Halte TJ BRT',
+          latitude: -6.2266,
+          longitude: 106.8025,
+          source: GeocodingSource.offlineStop,
+          stopId: 101,
+        ),
+        GeocodingResult(
+          id: 'osm:303',
+          name: 'Stadion Utama GBK',
+          subtitle: 'Senayan, Jakarta Pusat',
+          latitude: -6.2186,
+          longitude: 106.8021,
+          source: GeocodingSource.nominatim,
+        ),
+        GeocodingResult(
+          id: 'photon:404',
+          name: 'Plaza Senayan',
+          subtitle: 'Tanah Abang, Jakarta Pusat',
+          latitude: -6.2255,
+          longitude: 106.7990,
+          source: GeocodingSource.photon,
+        ),
+      ];
+
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: _SearchScreenTestWrapper(results: results),
+        ),
+      );
+
+      final inputFinder = find.byKey(const ValueKey<String>('search-input-field'));
+      await tester.enterText(inputFinder, 'Senayan');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.commute), findsOneWidget);
+      expect(find.byIcon(Icons.place_outlined), findsNWidgets(2));
+      expect(find.text('Offline'), findsOneWidget);
+      expect(find.text('Online'), findsNWidgets(2));
+    },
+  );
 }
 
 class _SearchScreenTestWrapper extends StatelessWidget {
@@ -118,11 +170,15 @@ class _SearchScreenTestWrapper extends StatelessWidget {
   Widget build(BuildContext context) => SearchScreen(
         hasUserLocation: true,
         allowPickOnMap: true,
-        onSearch: (String query) async => results
-            .where(
-              (GeocodingResult item) =>
-                  item.name.toLowerCase().contains(query.toLowerCase()),
-            )
-            .toList(growable: false),
+        onSearch: (String query) async {
+          final q = query.toLowerCase();
+          return results
+              .where(
+                (GeocodingResult item) =>
+                    item.name.toLowerCase().contains(q) ||
+                    item.subtitle.toLowerCase().contains(q),
+              )
+              .toList(growable: false);
+        },
       );
 }

@@ -251,4 +251,66 @@ void main() {
       expect(alertCount, 1);
     },
   );
+
+  testWidgets(
+    'RoutePlannerSheet menampilkan banner info ramah saat usedExtendedWalkRadius aktif',
+    (WidgetTester tester) async {
+      final extendedItinerary = _buildSampleItinerary().copyWith(
+        usedExtendedWalkRadius: true,
+      );
+
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildLightTheme(),
+          home: Scaffold(
+            body: DraggableScrollableSheet(
+              initialChildSize: 0.9,
+              minChildSize: 0.5,
+              maxChildSize: 0.95,
+              builder: (BuildContext context, ScrollController controller) =>
+                  RoutePlannerSheet(
+                origin: const TripEndpoint(
+                  label: 'Perumahan',
+                  latitude: -6.2550,
+                  longitude: 106.7980,
+                ),
+                destination: const TripEndpoint(
+                  label: 'Stasiun Dukuh Atas BNI',
+                  latitude: -6.2008,
+                  longitude: 106.8229,
+                ),
+                itineraries: <Itinerary>[extendedItinerary],
+                selectedItineraryId: extendedItinerary.id,
+                isSearchingRoutes: false,
+                scrollController: controller,
+                initiallyShowDetail: true,
+                onTapOrigin: () {},
+                onTapDestination: () {},
+                onSwapEndpoints: () {},
+                onCalculateRoutes: () {},
+                onSelectItinerary: (_) {},
+                onStartTracking: (_) {},
+                onStopTracking: () {},
+                onClose: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Rute multimodal Jabodetabek (Online & Offline)'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('ojek online'),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.info_outline), findsOneWidget);
+    },
+  );
 }

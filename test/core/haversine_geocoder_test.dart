@@ -8,13 +8,22 @@ import 'package:transum_map/routing/geocoder.dart';
 import 'package:transum_map/routing/haversine.dart';
 
 class _FakeStopSearchRepo implements TransitRepository {
-  _FakeStopSearchRepo(this.stops);
+  _FakeStopSearchRepo(
+    this.stops, {
+    this.nearbyStops = const <NearbyStopRecord>[],
+  });
 
   final List<StopRecord> stops;
+  final List<NearbyStopRecord> nearbyStops;
 
   @override
   Future<List<StopRecord>> searchStops(String query, {int limit = 25}) async {
     return stops;
+  }
+
+  @override
+  Future<List<NearbyStopRecord>> getNearbyStops(NearbyStopsQuery params) async {
+    return nearbyStops;
   }
 
   @override
@@ -44,11 +53,6 @@ class _FakeStopSearchRepo implements TransitRepository {
 
   @override
   Future<Map<String, String>> getMeta() {
-    throw UnimplementedError();
-  }
-
-  @override
-  Future<List<NearbyStopRecord>> getNearbyStops(NearbyStopsQuery params) {
     throw UnimplementedError();
   }
 
@@ -222,6 +226,174 @@ void main() {
       expect(capturedUserAgent, contains('TransumMap'));
       expect(results.length, 1);
       expect(results.first.name, 'Stasiun Gambir');
+      expect(results.first.source, GeocodingSource.nominatim);
+    });
+
+    test('searchPlaces fallback Photon ke Nominatim dan dedupe < 40 m', () async {
+      const offlineStop = StopRecord(
+        id: 7,
+        gtfsId: 'mrt:BHI',
+        name: 'Bundaran HI',
+        lat: -6.193,
+        lon: 106.823,
+        locationType: 0,
+        parentStationId: null,
+        primaryMode: TransitMode.mrt,
+        isBoarding: true,
+        isPassThroughOnly: false,
+        minZoom: 12,
+      );
+      final repo = _FakeStopSearchRepo(const <StopRecord>[offlineStop]);
+      final client = MockClient((http.Request request) async {
+        if (request.url.host.contains('photon')) {
+          return http.Response(
+            jsonEncode(<String, Object?>{'features': const <Object?>[]}),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode(<Map<String, Object?>>[
+            <String, Object?>{
+              'osm_type': 'node',
+              'osm_id': 1,
+              'name': 'Stasiun Bundaran HI',
+              'display_name': 'Stasiun Bundaran HI, Jakarta Pusat',
+              'lat': '-6.19305',
+              'lon': '106.82305',
+            },
+            <String, Object?>{
+              'osm_type': 'node',
+              'osm_id': 2,
+              'name': 'Plaza Indonesia',
+              'display_name': 'Plaza Indonesia, Menteng, Jakarta Pusat',
+              'lat': '-6.1932',
+              'lon': '106.8219',
+            },
+          ]),
+          200,
+        );
+      });
+
+      final combined = await searchPlacesWithOfflineFallback(
+        'Bundaran',
+        repo,
+        client: client,
+      );
+      expect(combined.length, 2);
+      expect(combined[0].source, GeocodingSource.offlineStop);
+      expect(combined[1].name, 'Plaza Indonesia');
+      expect(combined[1].source, GeocodingSource.nominatim);
+    });
+
+    test('reverseGeocodeWithOfflineFallback mengikuti urutan Photon -> Nominatim -> halte -> koordinat', () async {
+      const nearestStop = StopRecord(
+        id: 11,
+        gtfsId: 'mrt:BHI',
+        name: 'Bundaran HI',
+        lat: -6.193,
+        lon: 106.823,
+        locationType: 0,
+        parentStationId: null,
+        primaryMode: TransitMode.mrt,
+        isBoarding: true,
+        isPassThroughOnly: false,
+        minZoom: 12,
+      );
+      final repoWithStop = _FakeStopSearchRepo(
+        const <StopRecord>[],
+        nearbyStops: const <NearbyStopRecord>[
+          NearbyStopRecord(
+            stop: nearestStop,
+            distanceMeters: 120.4,
+            routes: <RouteRecord>[],
+            nextDepartures: <StopDeparture>[],
+          ),
+        ],
+      );
+      final emptyRepo = _FakeStopSearchRepo(const <StopRecord>[]);
+
+      // 1. Photon sukses.
+      final photonClient = MockClient((http.Request request) async {
+        return http.Response(
+          jsonEncode(<String, Object?>{
+            'features': <Map<String, Object?>>[
+              <String, Object?>{
+                'geometry': <String, Object?>{
+                  'type': 'Point',
+                  'coordinates': <double>[106.823, -6.193],
+                },
+                'properties': <String, Object?>{
+                  'osm_type': 'W',
+                  'osm_id': 9,
+                  'name': 'Jalan MH Thamrin',
+                  'city': 'Jakarta Pusat',
+                },
+              },
+            ],
+          }),
+          200,
+        );
+      });
+      final revPhoton = await reverseGeocodeWithOfflineFallback(
+        -6.193,
+        106.823,
+        repoWithStop,
+        client: photonClient,
+      );
+      expect(revPhoton.source, GeocodingSource.reverseGeocode);
+      expect(revPhoton.name, 'Jalan MH Thamrin');
+
+      // 2. Photon gagal, Nominatim sukses.
+      final nomClient = MockClient((http.Request request) async {
+        if (request.url.host.contains('photon')) {
+          return http.Response('error', 503);
+        }
+        expect(request.headers['Accept-Language'], 'id,en');
+        expect(request.headers['User-Agent'], contains('TransumMap'));
+        return http.Response(
+          jsonEncode(<String, Object?>{
+            'osm_type': 'way',
+            'osm_id': 15,
+            'name': 'Sarina',
+            'display_name': 'Sarina, Menteng, Jakarta Pusat',
+            'lat': '-6.1875',
+            'lon': '106.8241',
+          }),
+          200,
+        );
+      });
+      final revNom = await reverseGeocodeWithOfflineFallback(
+        -6.1875,
+        106.8241,
+        repoWithStop,
+        client: nomClient,
+      );
+      expect(revNom.source, GeocodingSource.reverseGeocode);
+      expect(revNom.name, 'Sarina');
+
+      // 3. Keduanya gagal, fallback halte terdekat offline.
+      final failClient = MockClient((http.Request request) async {
+        throw http.ClientException('Offline');
+      });
+      final revStop = await reverseGeocodeWithOfflineFallback(
+        -6.193,
+        106.823,
+        repoWithStop,
+        client: failClient,
+      );
+      expect(revStop.source, GeocodingSource.reverseGeocode);
+      expect(revStop.name, 'Dekat Bundaran HI (~120 m)');
+      expect(revStop.stopId, 11);
+
+      // 4. Halte juga kosong, fallback koordinat mentah.
+      final revPin = await reverseGeocodeWithOfflineFallback(
+        -6.19312,
+        106.82345,
+        emptyRepo,
+        client: failClient,
+      );
+      expect(revPin.source, GeocodingSource.reverseGeocode);
+      expect(revPin.name, 'Pin Peta (-6.1931, 106.8235)');
     });
 
     test('fallback mengembalikan halte offline saat jaringan gagal', () async {

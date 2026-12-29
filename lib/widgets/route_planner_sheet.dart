@@ -256,7 +256,7 @@ class _RoutePlannerSheetState extends State<RoutePlannerSheet> {
                       style: theme.textTheme.titleLarge,
                     ),
                     Text(
-                      'Routing multimodal offline Jabodetabek',
+                      'Rute multimodal Jabodetabek (Online & Offline)',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: ext.textMuted,
                       ),
@@ -450,6 +450,38 @@ class _RoutePlannerSheetState extends State<RoutePlannerSheet> {
             ],
           ),
         ),
+        if (_hasExtendedWalk(itinerary)) ...<Widget>[
+          const SizedBox(height: TransumSpacing.sm),
+          Semantics(
+            liveRegion: true,
+            child: Container(
+              padding: const EdgeInsets.all(TransumSpacing.md),
+              decoration: BoxDecoration(
+                color: ext.primarySoft,
+                borderRadius: BorderRadius.circular(TransumRadius.md),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Icon(
+                    Icons.info_outline,
+                    size: 18,
+                    color: ext.onPrimarySoft,
+                  ),
+                  const SizedBox(width: TransumSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      'Akses menuju halte atau stasiun terdekat cukup jauh. Anda dapat berjalan kaki atau menggunakan ojek online.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: ext.onPrimarySoft,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
         if (widget.isTrackingTrip && progress != null) ...<Widget>[
           const SizedBox(height: TransumSpacing.sm),
           _ActiveTrackingBanner(progress: progress),
@@ -479,6 +511,18 @@ class _RoutePlannerSheetState extends State<RoutePlannerSheet> {
         ],
       ],
     );
+  }
+
+  bool _hasExtendedWalk(Itinerary itinerary) {
+    if (itinerary.usedExtendedWalkRadius) {
+      return true;
+    }
+    for (final leg in itinerary.legs) {
+      if (leg is WalkLeg && leg.distanceMeters > 900) {
+        return true;
+      }
+    }
+    return false;
   }
 
   bool _hasLaterTransitLeg(List<ItineraryLeg> legs, int currentIndex) {

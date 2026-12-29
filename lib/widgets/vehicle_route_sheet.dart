@@ -49,6 +49,16 @@ class VehicleRouteSheet extends StatelessWidget {
         ? activeVehicle.headsign.trim()
         : 'Tujuan akhir rute';
     final upcomingStops = detail?.upcomingStops ?? const <UpcomingStop>[];
+    final headwaySec = detail?.headwaySec;
+    final hasHeadway = headwaySec != null && headwaySec > 0;
+    final middleLabel = hasHeadway ? 'Jeda armada' : 'Arah gerak';
+    final middleValue = headwaySec != null && headwaySec > 0
+        ? 'Setiap ${(headwaySec / 60).round().clamp(1, 180)} mnt'
+        : formatCompassDirection(activeVehicle.bearing);
+    final referenceMs = activeVehicle.updatedAtMs > 0
+        ? activeVehicle.updatedAtMs
+        : DateTime.now().millisecondsSinceEpoch;
+    final nowSecOfDay = epochMsToWibSecondsOfDay(referenceMs);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return CustomScrollView(
@@ -184,10 +194,8 @@ class VehicleRouteSheet extends StatelessWidget {
                             const SizedBox(width: TransumSpacing.sm),
                             Expanded(
                               child: _VehicleMetricItem(
-                                label: 'Arah gerak',
-                                value: formatCompassDirection(
-                                  activeVehicle.bearing,
-                                ),
+                                label: middleLabel,
+                                value: middleValue,
                               ),
                             ),
                             Container(
@@ -316,6 +324,7 @@ class VehicleRouteSheet extends StatelessWidget {
                   corridorColor: corridorColor,
                   isFirst: isFirst,
                   isLast: isLast,
+                  nowSecOfDay: nowSecOfDay,
                   onTap: () => onSelectUpcomingStop(stop),
                 );
               },
@@ -369,6 +378,7 @@ class _UpcomingStopTimelineRow extends StatelessWidget {
     required this.corridorColor,
     required this.isFirst,
     required this.isLast,
+    required this.nowSecOfDay,
     required this.onTap,
   });
 
@@ -376,6 +386,7 @@ class _UpcomingStopTimelineRow extends StatelessWidget {
   final Color corridorColor;
   final bool isFirst;
   final bool isLast;
+  final int nowSecOfDay;
   final VoidCallback onTap;
 
   @override
@@ -383,11 +394,16 @@ class _UpcomingStopTimelineRow extends StatelessWidget {
     final ext = context.transumTheme;
     final theme = Theme.of(context);
     final clock = formatGtfsClock(stop.arrivalSec, withZone: false);
+    var etaSec = stop.arrivalSec - nowSecOfDay;
+    if (etaSec < -43200) {
+      etaSec += 86400;
+    }
+    final etaLabel = etaSec <= 30 ? 'Tiba' : '+${(etaSec / 60).ceil()} mnt';
 
     return Semantics(
       button: true,
       label:
-          '${stop.stopName}, estimasi tiba $clock WIB${stop.isPassThroughOnly ? ', hanya melintas' : ''}',
+          '${stop.stopName}, estimasi tiba $clock WIB ($etaLabel)${stop.isPassThroughOnly ? ', hanya melintas' : ''}',
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(TransumRadius.sm),
@@ -469,18 +485,42 @@ class _UpcomingStopTimelineRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: TransumSpacing.sm),
-                Center(
-                  child: Text(
-                    clock,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: isFirst
-                          ? theme.colorScheme.primary
-                          : ext.textSecondary,
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: <Widget>[
+                        Text(
+                          etaLabel,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: isFirst
+                                ? theme.colorScheme.primary
+                                : ext.textPrimary,
+                            fontFeatures: const <FontFeature>[
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          clock,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: ext.textMuted,
+                            fontFeatures: const <FontFeature>[
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
-                  ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.chevron_right,
+                      size: 18,
+                      color: ext.textMuted,
+                    ),
+                  ],
                 ),
               ],
             ),

@@ -40,7 +40,7 @@ class SearchScreen extends StatefulWidget {
     super.key,
     required this.onSearch,
     this.title = 'Cari Lokasi',
-    this.hintText = 'Cari halte, stasiun, atau rute...',
+    this.hintText = 'Cari tempat, alamat, halte, atau stasiun...',
     this.initialQuery = '',
     this.hasUserLocation = false,
     this.allowPickOnMap = true,
@@ -366,12 +366,28 @@ class _SearchResultTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final ext = context.transumTheme;
     final theme = Theme.of(context);
-    final isOffline = item.source == GeocodingSource.offlineStop;
+    final IconData leadingIcon;
+    final bool isOffline;
+    final String badgeText;
+    final String sourceLabel;
+    switch (item.source) {
+      case GeocodingSource.offlineStop:
+        leadingIcon = Icons.commute;
+        isOffline = true;
+        badgeText = 'Offline';
+        sourceLabel = 'halte atau stasiun offline';
+      case GeocodingSource.photon:
+      case GeocodingSource.nominatim:
+      case GeocodingSource.reverseGeocode:
+        leadingIcon = Icons.place_outlined;
+        isOffline = false;
+        badgeText = 'Online';
+        sourceLabel = 'lokasi online';
+    }
 
     return Semantics(
       button: true,
-      label:
-          '${item.name}, ${item.subtitle}, sumber ${isOffline ? 'offline' : 'online'}',
+      label: '${item.name}, ${item.subtitle}, sumber $sourceLabel',
       child: InkWell(
         onTap: onTap,
         child: Container(
@@ -390,7 +406,7 @@ class _SearchResultTile extends StatelessWidget {
           child: Row(
             children: <Widget>[
               Icon(
-                isOffline ? Icons.directions_transit : Icons.location_on_outlined,
+                leadingIcon,
                 color: isOffline ? theme.colorScheme.primary : ext.textSecondary,
               ),
               const SizedBox(width: TransumSpacing.md),
@@ -429,7 +445,7 @@ class _SearchResultTile extends StatelessWidget {
                   borderRadius: BorderRadius.circular(TransumRadius.sm),
                 ),
                 child: Text(
-                  isOffline ? 'Offline' : 'Online',
+                  badgeText,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: isOffline ? ext.onPrimarySoft : ext.textSecondary,
                   ),

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../models/transit_models.dart';
 
 const double _polylineScale = 1e5;
@@ -447,6 +449,7 @@ VehicleRouteHighlightGeoJsonBundle buildVehicleRouteHighlightGeoJson(
   }
 
   final stopFeatures = <Map<String, dynamic>>[];
+  final lastIndex = detail.upcomingStops.length - 1;
   for (var i = 0; i < detail.upcomingStops.length; i += 1) {
     final stop = detail.upcomingStops[i];
     stopFeatures.add(<String, dynamic>{
@@ -462,6 +465,7 @@ VehicleRouteHighlightGeoJsonBundle buildVehicleRouteHighlightGeoJson(
         'sequence': stop.stopSequence,
         'color': stop.isPassThroughOnly ? _passThroughStopHex : color,
         'isNext': i == 0 ? 1 : 0,
+        'isEndpoint': i == lastIndex ? 1 : 0,
         'passThrough': stop.isPassThroughOnly ? 1 : 0,
       },
     });
@@ -479,6 +483,207 @@ VehicleRouteHighlightGeoJsonBundle buildVehicleRouteHighlightGeoJson(
   );
 }
 
+double _segmentDistanceMeters(List<double> a, List<double> b) {
+  const earthRadiusM = 6371000.0;
+  final lat1 = a[1] * math.pi / 180.0;
+  final lat2 = b[1] * math.pi / 180.0;
+  final dLat = (b[1] - a[1]) * math.pi / 180.0;
+  final dLon = (b[0] - a[0]) * math.pi / 180.0;
+  final sinHalfLat = math.sin(dLat / 2.0);
+  final sinHalfLon = math.sin(dLon / 2.0);
+  final h = sinHalfLat * sinHalfLat +
+      math.cos(lat1) * math.cos(lat2) * sinHalfLon * sinHalfLon;
+  final c = 2.0 * math.atan2(math.sqrt(h), math.sqrt(math.max(0.0, 1.0 - h)));
+  return earthRadiusM * c;
+}
+
+List<double> _interpolatePoint(
+  List<double> a,
+  List<double> b,
+  double t,
+) =>
+    <double>[
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * t,
+    ];
+
+const double _snapStopMaxMeters = 150.0;
+const double _snapStopMinMeters = 0.5;
+
+void _snapEndpointIfClose(
+  List<List<double>> coords, {
+  required bool atStart,
+  required double lat,
+  required double lon,
+}) {
+  if (!lat.isFinite || !lon.isFinite || coords.isEmpty) return;
+  final anchor = <double>[lon, lat];
+  final edge = atStart ? coords.first : coords.last;
+  final devMeters = _segmentDistanceMeters(edge, anchor);
+  if (devMeters > _snapStopMinMeters && devMeters < _snapStopMaxMeters) {
+    if (atStart) {
+      coords.insert(0, anchor);
+    } else {
+      coords.add(anchor);
+    }
+  }
+}
+
+/// Memotong daftar koordinat `[lon, lat]` agar tepat dari halte naik ke halte turun.
+/// Prioritas 1 memakai `startRatio` dan `endRatio` berbasis panjang kumulatif;
+/// prioritas 2 mencari indeks titik terdekat pada polyline.
+List<List<double>> slicePolylineForLeg(
+  List<List<double>> coords, {
+  double? startRatio,
+  double? endRatio,
+  required double fromLat,
+  required double fromLon,
+  required double toLat,
+  required double toLon,
+}) {
+  final straightFallback = <List<double>>[
+    <double>[fromLon, fromLat],
+    <double>[toLon, toLat],
+  ];
+  if (coords.length < 2) {
+    return straightFallback;
+  }
+
+  if (startRatio != null &&
+      endRatio != null &&
+      startRatio.isFinite &&
+      endRatio.isFinite &&
+      startRatio >= 0.0 &&
+      endRatio <= 1.0 &&
+      endRatio > startRatio + 1e-4) {
+    final cumulative = <double>[0.0];
+    var totalDist = 0.0;
+    for (var i = 1; i < coords.length; i += 1) {
+      totalDist += _segmentDistanceMeters(coords[i - 1], coords[i]);
+      cumulative.add(totalDist);
+    }
+
+    if (totalDist > 0.0) {
+      final startDist = startRatio * totalDist;
+      final endDist = endRatio * totalDist;
+      final sliced = <List<double>>[];
+
+      for (var i = 0; i < coords.length - 1; i += 1) {
+        final segStart = cumulative[i];
+        final segEnd = cumulative[i + 1];
+        final segLen = segEnd - segStart;
+        final p0 = coords[i];
+        final p1 = coords[i + 1];
+
+        if (segEnd < startDist) continue;
+        if (segStart > endDist) break;
+
+        if (sliced.isEmpty) {
+          if (startDist <= segStart || segLen <= 0.0) {
+            sliced.add(<double>[p0[0], p0[1]]);
+          } else {
+            final t = ((startDist - segStart) / segLen).clamp(0.0, 1.0);
+            sliced.add(_interpolatePoint(p0, p1, t));
+          }
+        }
+
+        if (endDist <= segEnd) {
+          if (endDist <= segStart || segLen <= 0.0) {
+            final last = sliced.last;
+            if (last[0] != p0[0] || last[1] != p0[1]) {
+              sliced.add(<double>[p0[0], p0[1]]);
+            }
+          } else {
+            final t = ((endDist - segStart) / segLen).clamp(0.0, 1.0);
+            final endPt = _interpolatePoint(p0, p1, t);
+            final last = sliced.last;
+            if (last[0] != endPt[0] || last[1] != endPt[1]) {
+              sliced.add(endPt);
+            }
+          }
+          break;
+        }
+
+        final last = sliced.last;
+        if (last[0] != p1[0] || last[1] != p1[1]) {
+          sliced.add(<double>[p1[0], p1[1]]);
+        }
+      }
+
+      if (sliced.length >= 2) {
+        _snapEndpointIfClose(
+          sliced,
+          atStart: true,
+          lat: fromLat,
+          lon: fromLon,
+        );
+        _snapEndpointIfClose(
+          sliced,
+          atStart: false,
+          lat: toLat,
+          lon: toLon,
+        );
+        return sliced;
+      }
+    }
+  }
+
+  // Fallback pencarian indeks titik terdekat bila rasio null atau tidak valid.
+  final fromPt = <double>[fromLon, fromLat];
+  final toPt = <double>[toLon, toLat];
+  var startIdx = 0;
+  var bestStartDist = double.infinity;
+  for (var i = 0; i < coords.length; i += 1) {
+    final d = _segmentDistanceMeters(coords[i], fromPt);
+    if (d < bestStartDist) {
+      bestStartDist = d;
+      startIdx = i;
+    }
+  }
+
+  var endIdx = startIdx;
+  var bestEndDist = double.infinity;
+  for (var i = startIdx; i < coords.length; i += 1) {
+    final d = _segmentDistanceMeters(coords[i], toPt);
+    if (d < bestEndDist) {
+      bestEndDist = d;
+      endIdx = i;
+    }
+  }
+
+  final fallbackSliced = <List<double>>[
+    for (var i = startIdx; i <= endIdx; i += 1)
+      <double>[coords[i][0], coords[i][1]],
+  ];
+  _snapEndpointIfClose(
+    fallbackSliced,
+    atStart: true,
+    lat: fromLat,
+    lon: fromLon,
+  );
+  _snapEndpointIfClose(
+    fallbackSliced,
+    atStart: false,
+    lat: toLat,
+    lon: toLon,
+  );
+
+  return fallbackSliced.length >= 2 ? fallbackSliced : straightFallback;
+}
+
+List<List<double>>? _sanitizeCoordinates(List<List<double>>? raw) {
+  if (raw == null || raw.length < 2) return null;
+  final out = <List<double>>[];
+  for (final pt in raw) {
+    if (pt.length < 2) return null;
+    final lon = pt[0];
+    final lat = pt[1];
+    if (!lon.isFinite || !lat.isFinite) return null;
+    out.add(<double>[lon, lat]);
+  }
+  return out.length >= 2 ? out : null;
+}
+
 /// Membangun koleksi garis transit, jalan kaki, halte perjalanan, dan pin asal/tujuan dari hasil trip planner.
 ItineraryGeoJsonBundle buildItineraryGeoJson(
   Itinerary? itinerary,
@@ -494,15 +699,17 @@ ItineraryGeoJsonBundle buildItineraryGeoJson(
     for (var i = 0; i < itinerary.legs.length; i += 1) {
       final leg = itinerary.legs[i];
       if (leg is WalkLeg) {
+        final walkCoords = _sanitizeCoordinates(leg.walkingCoordinates) ??
+            <List<double>>[
+              <double>[leg.fromLon, leg.fromLat],
+              <double>[leg.toLon, leg.toLat],
+            ];
         walkFeatures.add(<String, dynamic>{
           'type': 'Feature',
           'id': 'walk-$i',
           'geometry': <String, dynamic>{
             'type': 'LineString',
-            'coordinates': <List<double>>[
-              <double>[leg.fromLon, leg.fromLat],
-              <double>[leg.toLon, leg.toLat],
-            ],
+            'coordinates': walkCoords,
           },
           'properties': <String, dynamic>{},
         });
@@ -511,8 +718,19 @@ ItineraryGeoJsonBundle buildItineraryGeoJson(
         final decoded = (encoded != null && encoded.isNotEmpty)
             ? decodePolylineToLngLat(encoded)
             : <List<double>>[];
-        final coordinates = decoded.length >= 2
-            ? decoded
+        final sliced = decoded.length >= 2
+            ? slicePolylineForLeg(
+                decoded,
+                startRatio: leg.boardShapeDistRatio,
+                endRatio: leg.alightShapeDistRatio,
+                fromLat: leg.fromLat,
+                fromLon: leg.fromLon,
+                toLat: leg.toLat,
+                toLon: leg.toLon,
+              )
+            : <List<double>>[];
+        final coordinates = sliced.length >= 2
+            ? sliced
             : <List<double>>[
                 <double>[leg.fromLon, leg.fromLat],
                 <double>[leg.toLon, leg.toLat],

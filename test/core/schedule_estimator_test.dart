@@ -310,8 +310,16 @@ void main() {
       );
       expect(detail, isNotNull);
       expect(detail!.encodedPolyline, mrtLine);
+      expect(detail.headwaySec, isNull);
       expect(detail.upcomingStops.length, 1);
       expect(detail.upcomingStops.first.stopName, 'Bundaran HI');
+
+      final brtDetail = await provider.getVehicleRouteDetail(
+        brtVehicles.first,
+        nowMs: nowMs,
+      );
+      expect(brtDetail, isNotNull);
+      expect(brtDetail!.headwaySec, 600);
     });
 
     test('mendukung trip lintas tengah malam serviceDayOffset -1', () {

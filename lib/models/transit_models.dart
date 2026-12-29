@@ -146,6 +146,8 @@ enum TransferSource {
 
 enum GeocodingSource {
   photon,
+  nominatim,
+  reverseGeocode,
   offlineStop,
 }
 
@@ -775,11 +777,13 @@ class VehicleRouteDetail {
     required this.vehicle,
     required this.encodedPolyline,
     required this.upcomingStops,
+    this.headwaySec,
   });
 
   final VehicleEstimate vehicle;
   final String? encodedPolyline;
   final List<UpcomingStop> upcomingStops;
+  final int? headwaySec;
 }
 
 // Model trip planner dan Mode Pantau GPS foreground.
@@ -836,6 +840,7 @@ final class WalkLeg extends ItineraryLeg {
     required this.toLon,
     required this.distanceMeters,
     required super.durationSec,
+    this.walkingCoordinates,
   });
 
   final String fromName;
@@ -845,6 +850,25 @@ final class WalkLeg extends ItineraryLeg {
   final double toLat;
   final double toLon;
   final double distanceMeters;
+  final List<List<double>>? walkingCoordinates;
+
+  WalkLeg copyWith({
+    List<List<double>>? walkingCoordinates,
+    double? distanceMeters,
+    int? durationSec,
+  }) {
+    return WalkLeg(
+      fromName: fromName,
+      toName: toName,
+      fromLat: fromLat,
+      fromLon: fromLon,
+      toLat: toLat,
+      toLon: toLon,
+      distanceMeters: distanceMeters ?? this.distanceMeters,
+      durationSec: durationSec ?? this.durationSec,
+      walkingCoordinates: walkingCoordinates ?? this.walkingCoordinates,
+    );
+  }
 }
 
 final class TransitLeg extends ItineraryLeg {
@@ -875,6 +899,8 @@ final class TransitLeg extends ItineraryLeg {
     required this.encodedPolyline,
     required this.isFrequencyBased,
     this.headwaySec,
+    this.boardShapeDistRatio,
+    this.alightShapeDistRatio,
     this.intermediateStops = const <LegIntermediateStop>[],
     this.nextDepartures = const <UpcomingDeparture>[],
   });
@@ -904,6 +930,8 @@ final class TransitLeg extends ItineraryLeg {
   final String? encodedPolyline;
   final bool isFrequencyBased;
   final int? headwaySec;
+  final double? boardShapeDistRatio;
+  final double? alightShapeDistRatio;
   final List<LegIntermediateStop> intermediateStops;
   final List<UpcomingDeparture> nextDepartures;
 }
@@ -919,6 +947,7 @@ class Itinerary {
     required this.transferCount,
     required this.legs,
     this.freshness = DataFreshness.scheduleEstimate,
+    this.usedExtendedWalkRadius = false,
   });
 
   final String id;
@@ -930,6 +959,29 @@ class Itinerary {
   final int transferCount;
   final List<ItineraryLeg> legs;
   final DataFreshness freshness;
+  final bool usedExtendedWalkRadius;
+
+  Itinerary copyWith({
+    List<ItineraryLeg>? legs,
+    double? totalWalkMeters,
+    int? totalDurationSec,
+    int? arrivalSec,
+    bool? usedExtendedWalkRadius,
+  }) {
+    return Itinerary(
+      id: id,
+      departureSec: departureSec,
+      arrivalSec: arrivalSec ?? this.arrivalSec,
+      totalDurationSec: totalDurationSec ?? this.totalDurationSec,
+      totalWalkMeters: totalWalkMeters ?? this.totalWalkMeters,
+      totalFareIdr: totalFareIdr,
+      transferCount: transferCount,
+      legs: legs ?? this.legs,
+      freshness: freshness,
+      usedExtendedWalkRadius:
+          usedExtendedWalkRadius ?? this.usedExtendedWalkRadius,
+    );
+  }
 }
 
 class TripEndpoint {

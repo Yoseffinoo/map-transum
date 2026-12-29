@@ -29,6 +29,7 @@ class _PreparedTimetableTrip {
     required this.departureSecs,
     required this.pickupTypes,
     required this.dropOffTypes,
+    required this.shapeDistRatios,
   });
 
   final int tripId;
@@ -38,6 +39,7 @@ class _PreparedTimetableTrip {
   final Int32List departureSecs;
   final Uint8List pickupTypes;
   final Uint8List dropOffTypes;
+  final Float64List shapeDistRatios;
 }
 
 class _PreparedFrequencyTrip {
@@ -50,6 +52,7 @@ class _PreparedFrequencyTrip {
     required this.departureOffsets,
     required this.pickupTypes,
     required this.dropOffTypes,
+    required this.shapeDistRatios,
     required this.frequencies,
   });
 
@@ -61,6 +64,7 @@ class _PreparedFrequencyTrip {
   final Int32List departureOffsets;
   final Uint8List pickupTypes;
   final Uint8List dropOffTypes;
+  final Float64List shapeDistRatios;
   final List<FrequencyRecord> frequencies;
 }
 
@@ -172,6 +176,8 @@ final class _TransitParent extends _StepParent {
     required this.isFrequencyBased,
     required this.headwaySec,
     required this.dispatchSec,
+    required this.boardShapeDistRatio,
+    required this.alightShapeDistRatio,
   });
 
   final int patternIdx;
@@ -188,6 +194,8 @@ final class _TransitParent extends _StepParent {
   final bool isFrequencyBased;
   final int? headwaySec;
   final int dispatchSec;
+  final double? boardShapeDistRatio;
+  final double? alightShapeDistRatio;
 }
 
 final class _TransferParent extends _StepParent {
@@ -276,6 +284,7 @@ class PlanTripParams {
     this.maxAccessWalkMeters = defaultMaxAccessWalkMeters,
     this.maxEgressWalkMeters = defaultMaxEgressWalkMeters,
     this.maxItineraries = defaultMaxItineraries,
+    this.allowRadiusExpansion = true,
   });
 
   final TripEndpoint origin;
@@ -287,6 +296,7 @@ class PlanTripParams {
   final double maxAccessWalkMeters;
   final double maxEgressWalkMeters;
   final int maxItineraries;
+  final bool allowRadiusExpansion;
 }
 
 final Expando<_RaptorIndex> _indexCache = Expando<_RaptorIndex>('raptorIndex');
@@ -408,6 +418,7 @@ _RaptorIndex _buildRaptorIndex(RoutingNetworkSnapshot snapshot) {
     final departureSecs = Int32List(len);
     final pickupTypes = Uint8List(len);
     final dropOffTypes = Uint8List(len);
+    final shapeDistRatios = Float64List(len);
 
     var allValid = true;
     final keyParts = <int>[];
@@ -425,6 +436,7 @@ _RaptorIndex _buildRaptorIndex(RoutingNetworkSnapshot snapshot) {
       departureSecs[j] = st.departureSec;
       pickupTypes[j] = st.pickupType;
       dropOffTypes[j] = st.dropOffType;
+      shapeDistRatios[j] = st.shapeDistRatio;
       keyParts.add(stopIdx);
       permParts.write(
         (st.pickupType == 1 ? 1 : 0) | (st.dropOffType == 1 ? 2 : 0),
@@ -471,6 +483,7 @@ _RaptorIndex _buildRaptorIndex(RoutingNetworkSnapshot snapshot) {
           departureOffsets: departureOffsets,
           pickupTypes: pickupTypes,
           dropOffTypes: dropOffTypes,
+          shapeDistRatios: shapeDistRatios,
           frequencies: freqs,
         ),
       );
@@ -484,6 +497,7 @@ _RaptorIndex _buildRaptorIndex(RoutingNetworkSnapshot snapshot) {
           departureSecs: departureSecs,
           pickupTypes: pickupTypes,
           dropOffTypes: dropOffTypes,
+          shapeDistRatios: shapeDistRatios,
         ),
       );
     }
@@ -949,6 +963,8 @@ Itinerary? _reconstructItinerary(
           encodedPolyline: step.shapeId != null ? index.shapeById[step.shapeId] : null,
           isFrequencyBased: step.isFrequencyBased,
           headwaySec: step.headwaySec,
+          boardShapeDistRatio: step.boardShapeDistRatio,
+          alightShapeDistRatio: step.alightShapeDistRatio,
           intermediateStops: intermediateStops,
           nextDepartures: nextDepartures,
         ),
@@ -1192,6 +1208,8 @@ List<Itinerary> computeRaptorItineraries(RaptorComputeRequest request) {
                 isFrequencyBased: false,
                 headwaySec: null,
                 dispatchSec: 0,
+                boardShapeDistRatio: activeTrip.shapeDistRatios[boardPos],
+                alightShapeDistRatio: activeTrip.shapeDistRatios[pos],
               );
               nextMarked.add(stopIdx);
 
@@ -1256,6 +1274,8 @@ List<Itinerary> computeRaptorItineraries(RaptorComputeRequest request) {
                 isFrequencyBased: true,
                 headwaySec: activeHeadwaySec,
                 dispatchSec: activeDispatchSec,
+                boardShapeDistRatio: ftrip.shapeDistRatios[boardPos],
+                alightShapeDistRatio: ftrip.shapeDistRatios[pos],
               );
               nextMarked.add(stopIdx);
 
@@ -1435,22 +1455,59 @@ Future<List<Itinerary>> planTrip(
     ),
   );
 
-  final request = RaptorComputeRequest(
-    snapshot: snapshot,
-    origin: params.origin,
-    destination: params.destination,
-    departureSec: jst.secondsSinceMidnight,
-    maxTransfers: params.maxTransfers,
-    maxTransferWalkMeters: params.maxTransferWalkMeters,
-    maxAccessWalkMeters: params.maxAccessWalkMeters,
-    maxEgressWalkMeters: params.maxEgressWalkMeters,
-    maxItineraries: params.maxItineraries,
-  );
-
-  if (useIsolate) {
-    return Isolate.run<List<Itinerary>>(() => computeRaptorItineraries(request));
+  Future<List<Itinerary>> runStage(
+    double accessRadius,
+    double egressRadius,
+  ) {
+    final request = RaptorComputeRequest(
+      snapshot: snapshot,
+      origin: params.origin,
+      destination: params.destination,
+      departureSec: jst.secondsSinceMidnight,
+      maxTransfers: params.maxTransfers,
+      maxTransferWalkMeters: params.maxTransferWalkMeters,
+      maxAccessWalkMeters: accessRadius,
+      maxEgressWalkMeters: egressRadius,
+      maxItineraries: params.maxItineraries,
+    );
+    if (useIsolate) {
+      return Isolate.run<List<Itinerary>>(
+        () => computeRaptorItineraries(request),
+      );
+    }
+    return Future<List<Itinerary>>.value(computeRaptorItineraries(request));
   }
-  return computeRaptorItineraries(request);
+
+  final initial = await runStage(
+    params.maxAccessWalkMeters,
+    params.maxEgressWalkMeters,
+  );
+  if (initial.isNotEmpty || !params.allowRadiusExpansion) {
+    return initial;
+  }
+
+  // Fallback perluasan bertahap ketika titik asal/tujuan jauh dari halte terdekat.
+  for (final expandedRadius in const <double>[1500.0, 3000.0]) {
+    if (expandedRadius <= params.maxAccessWalkMeters &&
+        expandedRadius <= params.maxEgressWalkMeters) {
+      continue;
+    }
+    final nextAccess = math.max(params.maxAccessWalkMeters, expandedRadius);
+    final nextEgress = math.max(params.maxEgressWalkMeters, expandedRadius);
+    final expanded = await runStage(nextAccess, nextEgress);
+    if (expanded.isNotEmpty) {
+      final usedExtended = expandedRadius > defaultMaxAccessWalkMeters;
+      return expanded
+          .map(
+            (Itinerary it) => usedExtended
+                ? it.copyWith(usedExtendedWalkRadius: true)
+                : it,
+          )
+          .toList();
+    }
+  }
+
+  return const <Itinerary>[];
 }
 
 // Menghitung progres Mode Pantau GPS foreground pada leg aktif itinerary.

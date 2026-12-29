@@ -1,5 +1,5 @@
-// Geocoder hybrid: pencarian halte/stasiun SQLite offline dengan fallback online Photon atau Nominatim.
-// Selalu dibatasi bounding box Jabodetabek, User-Agent kustom, dan timeout agar tidak menggantung UI.
+// Geocoder hybrid: pencarian halte/stasiun SQLite offline dengan fallback online Photon lalu Nominatim.
+// Seluruh permintaan online dibatasi bounding box Jabodetabek, User-Agent kustom, dan timeout.
 
 import 'dart:convert';
 
@@ -9,8 +9,12 @@ import '../models/transit_models.dart';
 import 'haversine.dart';
 
 const String photonApiUrl = 'https://photon.komoot.io/api';
+const String photonReverseApiUrl = 'https://photon.komoot.io/reverse';
 const String nominatimApiUrl = 'https://nominatim.openstreetmap.org/search';
-const Duration geocoderTimeout = Duration(milliseconds: 3500);
+const String nominatimReverseApiUrl = 'https://nominatim.openstreetmap.org/reverse';
+const Duration geocoderTimeout = Duration(milliseconds: 3000);
+const Duration reverseGeocoderTimeout = Duration(milliseconds: 2500);
+const double _dedupeDistanceMeters = 40.0;
 const String geocoderUserAgent =
     'TransumMap/1.0.0 (Android personal offline transit app)';
 
@@ -33,6 +37,54 @@ const Map<TransitMode, String> _modeLabels = <TransitMode, String>{
   TransitMode.lrtJkt: 'Stasiun LRT Jakarta',
   TransitMode.lrtJbk: 'Stasiun LRT Jabodebek',
 };
+
+final RegExp _nonAlnumPattern = RegExp(r'[^a-z0-9]+');
+final RegExp _stopPrefixPattern = RegExp(r'^(stasiun|halte|terminal)\s+');
+
+String _normalizeName(String raw) {
+  final lower = raw.trim().toLowerCase();
+  final stripped = lower.replaceFirst(_stopPrefixPattern, '');
+  return stripped.replaceAll(_nonAlnumPattern, ' ').trim();
+}
+
+bool _isSamePlaceName(String a, String b) {
+  final na = _normalizeName(a);
+  final nb = _normalizeName(b);
+  if (na.isEmpty || nb.isEmpty) {
+    return false;
+  }
+  return na == nb || na.contains(nb) || nb.contains(na);
+}
+
+List<GeocodingResult> _dedupeOnlineAgainstOffline(
+  List<GeocodingResult> offlineResults,
+  List<GeocodingResult> onlineResults,
+) {
+  if (offlineResults.isEmpty || onlineResults.isEmpty) {
+    return onlineResults;
+  }
+  final filtered = <GeocodingResult>[];
+  for (final online in onlineResults) {
+    var duplicate = false;
+    for (final offline in offlineResults) {
+      final distM = haversineDistanceMeters(
+        offline.latitude,
+        offline.longitude,
+        online.latitude,
+        online.longitude,
+      );
+      if (distM < _dedupeDistanceMeters &&
+          _isSamePlaceName(offline.name, online.name)) {
+        duplicate = true;
+        break;
+      }
+    }
+    if (!duplicate) {
+      filtered.add(online);
+    }
+  }
+  return filtered;
+}
 
 String _buildPhotonSubtitle(Map<String, Object?> props) {
   final parts = <String>[];
@@ -68,8 +120,10 @@ String _buildPhotonSubtitle(Map<String, Object?> props) {
 List<GeocodingResult> _parsePhotonPayload(
   Object? payload,
   ViewportBounds bounds,
-  int limit,
-) {
+  int limit, {
+  GeocodingSource source = GeocodingSource.photon,
+  bool enforceBounds = true,
+}) {
   if (payload is! Map<String, Object?>) {
     return const <GeocodingResult>[];
   }
@@ -99,7 +153,10 @@ List<GeocodingResult> _parsePhotonPayload(
     }
     final lon = lonRaw.toDouble();
     final lat = latRaw.toDouble();
-    if (!lon.isFinite || !lat.isFinite || !isPointInBounds(lat, lon, bounds)) {
+    if (!lon.isFinite || !lat.isFinite) {
+      continue;
+    }
+    if (enforceBounds && !isPointInBounds(lat, lon, bounds)) {
       continue;
     }
 
@@ -113,7 +170,10 @@ List<GeocodingResult> _parsePhotonPayload(
         ? nameRaw.trim()
         : ((streetRaw is String && streetRaw.trim().isNotEmpty)
               ? streetRaw.trim()
-              : 'Lokasi Jabodetabek');
+              : '');
+    if (name.isEmpty) {
+      continue;
+    }
 
     final osmType = props['osm_type'];
     final osmId = props['osm_id'];
@@ -123,17 +183,97 @@ List<GeocodingResult> _parsePhotonPayload(
 
     results.add(
       GeocodingResult(
-        id: 'photon:$osmKey',
+        id: '${source.name}:$osmKey',
         name: name,
         subtitle: _buildPhotonSubtitle(props),
         latitude: lat,
         longitude: lon,
-        source: GeocodingSource.photon,
+        source: source,
       ),
     );
   }
 
   return results;
+}
+
+GeocodingResult? _parseSingleNominatimObject(
+  Object? payload,
+  double fallbackLat,
+  double fallbackLon, {
+  required GeocodingSource source,
+}) {
+  if (payload is! Map<String, Object?>) {
+    return null;
+  }
+  final latStr = payload['lat'];
+  final lonStr = payload['lon'];
+  final lat = latStr is num
+      ? latStr.toDouble()
+      : (latStr is String ? double.tryParse(latStr) : fallbackLat);
+  final lon = lonStr is num
+      ? lonStr.toDouble()
+      : (lonStr is String ? double.tryParse(lonStr) : fallbackLon);
+  if (lat == null || lon == null || !lat.isFinite || !lon.isFinite) {
+    return null;
+  }
+
+  final displayNameRaw = payload['display_name'];
+  final nameRaw = payload['name'];
+  final displayName = displayNameRaw is String ? displayNameRaw.trim() : '';
+  final segments = displayName
+      .split(',')
+      .map((String s) => s.trim())
+      .where((String s) => s.isNotEmpty)
+      .toList();
+  final name = (nameRaw is String && nameRaw.trim().isNotEmpty)
+      ? nameRaw.trim()
+      : (segments.isNotEmpty ? segments.first : '');
+  if (name.isEmpty) {
+    return null;
+  }
+
+  var subtitle = segments.length > 1
+      ? segments.skip(1).take(3).join(', ')
+      : '';
+  if (subtitle.isEmpty) {
+    final addressRaw = payload['address'];
+    if (addressRaw is Map<String, Object?>) {
+      final parts = <String>[];
+      for (final key in const <String>[
+        'road',
+        'suburb',
+        'city_district',
+        'city',
+        'town',
+        'county',
+        'state',
+      ]) {
+        final value = addressRaw[key];
+        if (value is String && value.trim().isNotEmpty) {
+          parts.add(value.trim());
+        }
+      }
+      subtitle = parts.take(3).join(', ');
+    }
+  }
+  if (subtitle.isEmpty) {
+    subtitle = 'Jabodetabek';
+  }
+
+  final osmType = payload['osm_type'];
+  final osmId = payload['osm_id'];
+  final osmKey = (osmType is String && osmId != null)
+      ? '$osmType-$osmId'
+      : '${lat.toStringAsFixed(5)}-${lon.toStringAsFixed(5)}';
+
+  return GeocodingResult(
+    id: 'osm:$osmKey',
+    name: name,
+    subtitle: subtitle,
+    latitude: lat,
+    longitude: lon,
+    source: source,
+  );
 }
 
 List<GeocodingResult> _parseNominatimPayload(
@@ -165,38 +305,15 @@ List<GeocodingResult> _parseNominatimPayload(
     if (!isPointInBounds(lat, lon, bounds)) {
       continue;
     }
-
-    final displayNameRaw = item['display_name'];
-    final nameRaw = item['name'];
-    final displayName = displayNameRaw is String ? displayNameRaw.trim() : '';
-    final segments = displayName
-        .split(',')
-        .map((String s) => s.trim())
-        .where((String s) => s.isNotEmpty)
-        .toList();
-    final name = (nameRaw is String && nameRaw.trim().isNotEmpty)
-        ? nameRaw.trim()
-        : (segments.isNotEmpty ? segments.first : 'Lokasi Jabodetabek');
-    final subtitle = segments.length > 1
-        ? segments.skip(1).take(3).join(', ')
-        : 'Jabodetabek';
-
-    final osmType = item['osm_type'];
-    final osmId = item['osm_id'];
-    final osmKey = (osmType is String && osmId != null)
-        ? '$osmType-$osmId'
-        : '${lat.toStringAsFixed(5)}-${lon.toStringAsFixed(5)}-$i';
-
-    results.add(
-      GeocodingResult(
-        id: 'osm:$osmKey',
-        name: name,
-        subtitle: subtitle,
-        latitude: lat,
-        longitude: lon,
-        source: GeocodingSource.photon,
-      ),
+    final parsed = _parseSingleNominatimObject(
+      item,
+      lat,
+      lon,
+      source: GeocodingSource.nominatim,
     );
+    if (parsed != null) {
+      results.add(parsed);
+    }
   }
 
   return results;
@@ -239,6 +356,7 @@ Future<List<GeocodingResult>> geocodeNominatim(
           uri,
           headers: <String, String>{
             'Accept': 'application/json',
+            'Accept-Language': 'id,en',
             'User-Agent': userAgent,
           },
         )
@@ -249,7 +367,6 @@ Future<List<GeocodingResult>> geocodeNominatim(
     final decoded = jsonDecode(response.body) as Object?;
     return _parseNominatimPayload(decoded, bounds, safeLimit);
   } on Object {
-    // Offline, timeout, atau format rusak harus jatuh balik mulus tanpa crash.
     return const <GeocodingResult>[];
   } finally {
     if (ownsClient) {
@@ -303,7 +420,6 @@ Future<List<GeocodingResult>> geocodePhoton(
     final decoded = jsonDecode(response.body) as Object?;
     return _parsePhotonPayload(decoded, bounds, safeLimit);
   } on Object {
-    // Offline, timeout, atau kegagalan jaringan harus jatuh balik mulus tanpa error.
     return const <GeocodingResult>[];
   } finally {
     if (ownsClient) {
@@ -336,8 +452,7 @@ List<GeocodingResult> mapStopsToGeocodingResults(List<StopRecord> stops) {
   return results;
 }
 
-// Mencari halte/stasiun offline SQLite lalu melengkapi hasil online saat tersedia.
-// Bila useNominatim=true, fallback memakai Nominatim; default memakai Photon OSM.
+// Mencari halte/stasiun offline SQLite lebih dulu, lalu melengkapi hasil Photon atau fallback Nominatim.
 Future<List<GeocodingResult>> searchPlacesWithOfflineFallback(
   String query,
   TransitRepository repo, {
@@ -356,31 +471,191 @@ Future<List<GeocodingResult>> searchPlacesWithOfflineFallback(
 
   final safeLimit = limit.clamp(1, 25);
   final offlineStops = await repo.searchStops(trimmed, limit: safeLimit);
-  final combined = <GeocodingResult>[...mapStopsToGeocodingResults(offlineStops)];
+  final offlineResults = mapStopsToGeocodingResults(offlineStops);
+  final combined = <GeocodingResult>[...offlineResults];
 
   if (trimmed.length >= 3) {
     final onlineLimit = safeLimit < 5 ? safeLimit : 5;
-    final onlinePlaces = useNominatim
-        ? await geocodeNominatim(
-            trimmed,
-            limit: onlineLimit,
-            timeout: timeout,
-            bounds: bounds,
-            endpointUrl: endpointUrl ?? nominatimApiUrl,
-            userAgent: userAgent,
-            client: client,
-          )
-        : await geocodePhoton(
-            trimmed,
-            limit: onlineLimit,
-            timeout: timeout,
-            bounds: bounds,
-            endpointUrl: endpointUrl ?? photonApiUrl,
-            userAgent: userAgent,
-            client: client,
-          );
-    combined.addAll(onlinePlaces);
+    List<GeocodingResult> onlinePlaces;
+    if (useNominatim) {
+      onlinePlaces = await geocodeNominatim(
+        trimmed,
+        limit: onlineLimit,
+        timeout: timeout,
+        bounds: bounds,
+        endpointUrl: endpointUrl ?? nominatimApiUrl,
+        userAgent: userAgent,
+        client: client,
+      );
+    } else {
+      onlinePlaces = await geocodePhoton(
+        trimmed,
+        limit: onlineLimit,
+        timeout: timeout,
+        bounds: bounds,
+        endpointUrl: endpointUrl ?? photonApiUrl,
+        userAgent: userAgent,
+        client: client,
+      );
+      if (onlinePlaces.isEmpty) {
+        onlinePlaces = await geocodeNominatim(
+          trimmed,
+          limit: onlineLimit,
+          timeout: timeout,
+          bounds: bounds,
+          userAgent: userAgent,
+          client: client,
+        );
+      }
+    }
+    combined.addAll(_dedupeOnlineAgainstOffline(offlineResults, onlinePlaces));
   }
 
   return combined;
+}
+
+// Reverse geocoding hybrid: Photon -> Nominatim -> halte terdekat offline -> koordinat mentah.
+// Tidak pernah melempar exception.
+Future<GeocodingResult> reverseGeocodeWithOfflineFallback(
+  double lat,
+  double lon,
+  TransitRepository repo, {
+  Duration timeout = reverseGeocoderTimeout,
+  String userAgent = geocoderUserAgent,
+  http.Client? client,
+}) async {
+  final ownsClient = client == null;
+  final activeClient = client ?? http.Client();
+  try {
+    // 1. Coba Photon reverse geocoder.
+    try {
+      final photonUri = Uri.parse(photonReverseApiUrl).replace(
+        queryParameters: <String, String>{
+          'lat': lat.toString(),
+          'lon': lon.toString(),
+          'limit': '1',
+        },
+      );
+      final photonResponse = await activeClient
+          .get(
+            photonUri,
+            headers: <String, String>{
+              'Accept': 'application/json',
+              'User-Agent': userAgent,
+            },
+          )
+          .timeout(timeout);
+      if (photonResponse.statusCode == 200) {
+        final decoded = jsonDecode(photonResponse.body) as Object?;
+        final parsed = _parsePhotonPayload(
+          decoded,
+          jabodetabekBounds,
+          1,
+          source: GeocodingSource.reverseGeocode,
+          enforceBounds: false,
+        );
+        if (parsed.isNotEmpty) {
+          final hit = parsed.first;
+          return GeocodingResult(
+            id: hit.id,
+            name: hit.name,
+            subtitle: hit.subtitle,
+            latitude: lat,
+            longitude: lon,
+            source: GeocodingSource.reverseGeocode,
+          );
+        }
+      }
+    } on Object {
+      // Lanjutkan ke fallback Nominatim.
+    }
+
+    // 2. Fallback Nominatim reverse geocoder.
+    try {
+      final nominatimUri = Uri.parse(nominatimReverseApiUrl).replace(
+        queryParameters: <String, String>{
+          'lat': lat.toString(),
+          'lon': lon.toString(),
+          'format': 'jsonv2',
+          'addressdetails': '1',
+          'zoom': '18',
+        },
+      );
+      final nominatimResponse = await activeClient
+          .get(
+            nominatimUri,
+            headers: <String, String>{
+              'Accept': 'application/json',
+              'Accept-Language': 'id,en',
+              'User-Agent': userAgent,
+            },
+          )
+          .timeout(timeout);
+      if (nominatimResponse.statusCode == 200) {
+        final decoded = jsonDecode(nominatimResponse.body) as Object?;
+        final parsed = _parseSingleNominatimObject(
+          decoded,
+          lat,
+          lon,
+          source: GeocodingSource.reverseGeocode,
+        );
+        if (parsed != null) {
+          return GeocodingResult(
+            id: parsed.id,
+            name: parsed.name,
+            subtitle: parsed.subtitle,
+            latitude: lat,
+            longitude: lon,
+            source: GeocodingSource.reverseGeocode,
+          );
+        }
+      }
+    } on Object {
+      // Lanjutkan ke fallback halte terdekat offline.
+    }
+  } finally {
+    if (ownsClient) {
+      activeClient.close();
+    }
+  }
+
+  // 3. Fallback offline memakai halte/stasiun terdekat dari SQLite.
+  try {
+    final nearby = await repo.getNearbyStops(
+      NearbyStopsQuery(
+        latitude: lat,
+        longitude: lon,
+        radiusMeters: 1500.0,
+        limit: 1,
+      ),
+    );
+    if (nearby.isNotEmpty) {
+      final nearest = nearby.first;
+      final distM = nearest.distanceMeters.round();
+      final modeLabel = _modeLabels[nearest.stop.primaryMode] ?? 'Halte';
+      return GeocodingResult(
+        id: 'rev-stop:${nearest.stop.id}',
+        name: 'Dekat ${nearest.stop.name} (~$distM m)',
+        subtitle: '$modeLabel terdekat',
+        latitude: lat,
+        longitude: lon,
+        source: GeocodingSource.reverseGeocode,
+        stopId: nearest.stop.id,
+      );
+    }
+  } on Object {
+    // Abaikan dan jatuh ke label koordinat mentah.
+  }
+
+  // 4. Fallback terakhir berupa koordinat mentah.
+  final latLabel = lat.toStringAsFixed(4);
+  final lonLabel = lon.toStringAsFixed(4);
+  return GeocodingResult(
+    id: 'rev-pin:$latLabel,$lonLabel',
+    name: 'Pin Peta ($latLabel, $lonLabel)',
+    subtitle: 'Koordinat pilihan',
+    latitude: lat,
+    longitude: lon,
+    source: GeocodingSource.reverseGeocode,
+  );
 }

@@ -6,11 +6,13 @@ import 'package:geolocator/geolocator.dart';
 
 import '../feed/polyline.dart';
 import '../feed/schedule_estimator.dart';
+import '../map/map_geojson_builder.dart' show slicePolylineForLeg;
 import '../map/transit_map_view.dart';
 import '../models/transit_models.dart';
 import '../routing/geocoder.dart';
 import '../routing/haversine.dart';
 import '../routing/raptor.dart';
+import '../routing/walking_router.dart';
 import '../theme/app_theme.dart';
 import '../theme/mode_tokens.dart';
 import '../widgets/formatters.dart';
@@ -92,6 +94,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
   final TransitMapViewController _mapController = TransitMapViewController();
   final DraggableScrollableController _sheetController =
       DraggableScrollableController();
+  final OsrmWalkingRouter _walkingRouter = OsrmWalkingRouter();
 
   List<TransitMode> _activeModes = List<TransitMode>.from(TransitMode.allModes);
   ViewportBounds _bounds = _initialBounds;
@@ -120,6 +123,9 @@ class _MainMapScreenState extends State<MainMapScreen> {
 
   _SheetMode _sheetMode = _SheetMode.nearbyStops;
   _MapPickTarget? _pickingTarget;
+  String? _pickingLabel;
+  bool _isResolvingPickLabel = false;
+  GeocodingResult? _selectedPlace;
 
   TripEndpoint? _tripOrigin;
   TripEndpoint? _tripDestination;
@@ -134,6 +140,9 @@ class _MainMapScreenState extends State<MainMapScreen> {
   StreamSubscription<Position>? _trackingSubscription;
 
   Timer? _viewportDebounceTimer;
+  Timer? _reverseGeocodeTimer;
+  int _reverseGeocodeSerial = 0;
+  int _walkingEnrichSerial = 0;
   Timer? _vehicleTimer;
   bool _isFetchingVehicles = false;
   double _currentSheetFraction = _sheetSnapCompact;
@@ -166,6 +175,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
   @override
   void dispose() {
     _viewportDebounceTimer?.cancel();
+    _reverseGeocodeTimer?.cancel();
     _vehicleTimer?.cancel();
     unawaited(_trackingSubscription?.cancel());
     _sheetController.removeListener(_handleSheetExtentChanged);
@@ -449,6 +459,9 @@ class _MainMapScreenState extends State<MainMapScreen> {
       unawaited(_loadViewportLayers());
       unawaited(_refreshVehicles());
     });
+    if (_pickingTarget != null) {
+      _scheduleReverseGeocode();
+    }
   }
 
   void _handleToggleMode(TransitMode mode) {
@@ -668,16 +681,129 @@ class _MainMapScreenState extends State<MainMapScreen> {
     }
   }
 
+  void _startMapPicking(_MapPickTarget target) {
+    setState(() {
+      _pickingTarget = target;
+      _pickingLabel = null;
+      _isResolvingPickLabel = true;
+      _selectedPlace = null;
+      _sheetMode = _SheetMode.routePlanner;
+    });
+    _animateSheetTo(_sheetSnapCompact);
+    _scheduleReverseGeocode(immediate: true);
+  }
+
+  void _cancelMapPicking() {
+    _reverseGeocodeTimer?.cancel();
+    _reverseGeocodeSerial += 1;
+    setState(() {
+      _pickingTarget = null;
+      _pickingLabel = null;
+      _isResolvingPickLabel = false;
+    });
+  }
+
+  void _scheduleReverseGeocode({bool immediate = false}) {
+    _reverseGeocodeTimer?.cancel();
+    if (_pickingTarget == null) {
+      return;
+    }
+    if (immediate) {
+      unawaited(_resolvePickLabel(_center));
+      return;
+    }
+    if (mounted && !_isResolvingPickLabel) {
+      setState(() {
+        _isResolvingPickLabel = true;
+      });
+    }
+    _reverseGeocodeTimer = Timer(const Duration(milliseconds: 350), () {
+      if (_pickingTarget != null) {
+        unawaited(_resolvePickLabel(_center));
+      }
+    });
+  }
+
+  Future<void> _resolvePickLabel(LatLon target) async {
+    final serial = ++_reverseGeocodeSerial;
+    if (mounted && !_isResolvingPickLabel) {
+      setState(() {
+        _isResolvingPickLabel = true;
+      });
+    }
+    try {
+      final result = await reverseGeocodeWithOfflineFallback(
+        target.latitude,
+        target.longitude,
+        widget.repository,
+      );
+      if (!mounted ||
+          serial != _reverseGeocodeSerial ||
+          _pickingTarget == null) {
+        return;
+      }
+      setState(() {
+        _pickingLabel = result.name;
+        _isResolvingPickLabel = false;
+      });
+    } on Object {
+      if (!mounted ||
+          serial != _reverseGeocodeSerial ||
+          _pickingTarget == null) {
+        return;
+      }
+      setState(() {
+        _pickingLabel =
+            'Pin Peta (${target.latitude.toStringAsFixed(4)}, ${target.longitude.toStringAsFixed(4)})';
+        _isResolvingPickLabel = false;
+      });
+    }
+  }
+
+  void _handleConfirmPickedCenter() {
+    final label = _pickingLabel?.trim().isNotEmpty == true
+        ? _pickingLabel!.trim()
+        : 'Pin Peta (${_center.latitude.toStringAsFixed(4)}, ${_center.longitude.toStringAsFixed(4)})';
+    _applyPickedEndpoint(
+      TripEndpoint(
+        label: label,
+        latitude: _center.latitude,
+        longitude: _center.longitude,
+      ),
+    );
+  }
+
+  void _handleRouteToSelectedPlace() {
+    final place = _selectedPlace;
+    if (place == null) {
+      return;
+    }
+    setState(() {
+      _tripDestination = TripEndpoint(
+        label: place.name,
+        latitude: place.latitude,
+        longitude: place.longitude,
+        stopId: place.stopId,
+      );
+      if (_tripOrigin == null && _userLocation != null) {
+        _tripOrigin = TripEndpoint(
+          label: 'Lokasi Saya',
+          latitude: _userLocation!.latitude,
+          longitude: _userLocation!.longitude,
+        );
+      }
+      _selectedPlace = null;
+      _routeError = null;
+      _sheetMode = _SheetMode.routePlanner;
+    });
+    _animateSheetTo(_sheetSnapMedium);
+    if (_tripOrigin != null && _tripDestination != null) {
+      unawaited(_handleCalculateRoutes());
+    }
+  }
+
   void _handleMapTapped(LatLon coords) {
     if (_pickingTarget != null) {
-      _applyPickedEndpoint(
-        TripEndpoint(
-          label:
-              'Pin Peta (${coords.latitude.toStringAsFixed(4)}, ${coords.longitude.toStringAsFixed(4)})',
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-        ),
-      );
       return;
     }
 
@@ -687,10 +813,19 @@ class _MainMapScreenState extends State<MainMapScreen> {
         _selectedVehicleDetail = null;
         _sheetMode = _SheetMode.nearbyStops;
       });
+      return;
+    }
+
+    if (_selectedPlace != null) {
+      setState(() {
+        _selectedPlace = null;
+      });
     }
   }
 
   void _applyPickedEndpoint(TripEndpoint endpoint) {
+    _reverseGeocodeTimer?.cancel();
+    _reverseGeocodeSerial += 1;
     final target = _pickingTarget;
     setState(() {
       if (target == _MapPickTarget.origin) {
@@ -699,6 +834,8 @@ class _MainMapScreenState extends State<MainMapScreen> {
         _tripDestination = endpoint;
       }
       _pickingTarget = null;
+      _pickingLabel = null;
+      _isResolvingPickLabel = false;
       _routeError = null;
       _sheetMode = _SheetMode.routePlanner;
     });
@@ -718,7 +855,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
               ? 'Ketik halte, stasiun, atau alamat asal...'
               : target == _MapPickTarget.destination
                   ? 'Ketik halte, stasiun, atau alamat tujuan...'
-                  : 'Cari halte, stasiun, atau rute...',
+                  : 'Cari tempat, alamat, halte, atau stasiun...',
           hasUserLocation: _userLocation != null,
           allowPickOnMap: true,
           onSearch: (String query) => searchPlacesWithOfflineFallback(
@@ -736,11 +873,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
 
     switch (result.kind) {
       case SearchSelectionKind.pickOnMap:
-        setState(() {
-          _pickingTarget = target ?? _MapPickTarget.destination;
-          _sheetMode = _SheetMode.routePlanner;
-        });
-        _animateSheetTo(_sheetSnapCompact);
+        _startMapPicking(target ?? _MapPickTarget.destination);
         return;
       case SearchSelectionKind.myLocation:
         final loc = _userLocation;
@@ -793,10 +926,20 @@ class _MainMapScreenState extends State<MainMapScreen> {
         if (place.stopId != null) {
           final stop = await widget.repository.getStopById(place.stopId!);
           if (stop != null && mounted) {
+            setState(() {
+              _selectedPlace = null;
+            });
             await _openStopDetail(stop);
             return;
           }
         }
+        setState(() {
+          _selectedPlace = place;
+          _selectedVehicle = null;
+          _selectedVehicleDetail = null;
+          _selectedStop = null;
+          _sheetMode = _SheetMode.nearbyStops;
+        });
         unawaited(
           _mapController.animateTo(
             LatLon(latitude: place.latitude, longitude: place.longitude),
@@ -862,6 +1005,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
 
   void _handleSwapEndpoints() {
     _stopTripTracking();
+    _walkingEnrichSerial += 1;
     setState(() {
       final oldOrigin = _tripOrigin;
       _tripOrigin = _tripDestination;
@@ -883,6 +1027,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
     }
 
     _stopTripTracking();
+    _walkingEnrichSerial += 1;
     setState(() {
       _isSearchingRoutes = true;
       _routeError = null;
@@ -923,6 +1068,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
       });
       _fitItineraryOnMap(first);
       _animateSheetTo(_sheetSnapMedium);
+      unawaited(_enrichSelectedItineraryWalking(first));
     } on Object {
       if (mounted) {
         setState(() {
@@ -941,6 +1087,48 @@ class _MainMapScreenState extends State<MainMapScreen> {
     final found = _findSelectedItinerary();
     if (found != null) {
       _fitItineraryOnMap(found);
+      unawaited(_enrichSelectedItineraryWalking(found));
+    }
+  }
+
+  Future<void> _enrichSelectedItineraryWalking(Itinerary selected) async {
+    final hasPendingWalk = selected.legs.any(
+      (ItineraryLeg leg) =>
+          leg is WalkLeg &&
+          (leg.walkingCoordinates == null ||
+              leg.walkingCoordinates!.length < 2),
+    );
+    if (!hasPendingWalk) {
+      return;
+    }
+
+    final serial = ++_walkingEnrichSerial;
+    try {
+      final enriched = await enrichItineraryWalkingLegs(
+        selected,
+        provider: _walkingRouter,
+      );
+      if (!mounted || serial != _walkingEnrichSerial) {
+        return;
+      }
+      var changed = false;
+      final updatedList = <Itinerary>[];
+      for (final item in _itineraries) {
+        if (item.id == enriched.id) {
+          updatedList.add(enriched);
+          changed = true;
+        } else {
+          updatedList.add(item);
+        }
+      }
+      if (!changed) {
+        return;
+      }
+      setState(() {
+        _itineraries = updatedList;
+      });
+    } on Object {
+      // Diam-diam pertahankan garis lurus offline bila layanan OSRM gagal.
     }
   }
 
@@ -972,14 +1160,33 @@ class _MainMapScreenState extends State<MainMapScreen> {
         case WalkLeg():
           include(leg.fromLat, leg.fromLon);
           include(leg.toLat, leg.toLon);
+          final walkCoords = leg.walkingCoordinates;
+          if (walkCoords != null) {
+            for (final pt in walkCoords) {
+              if (pt.length >= 2) {
+                include(pt[1], pt[0]);
+              }
+            }
+          }
         case TransitLeg():
           include(leg.fromLat, leg.fromLon);
           include(leg.toLat, leg.toLon);
           final encoded = leg.encodedPolyline;
           if (encoded != null && encoded.isNotEmpty) {
-            final points = decodePolylineToLngLat(encoded);
-            for (final pt in points) {
-              include(pt[1], pt[0]);
+            final decoded = decodePolylineToLngLat(encoded);
+            final sliced = slicePolylineForLeg(
+              decoded,
+              startRatio: leg.boardShapeDistRatio,
+              endRatio: leg.alightShapeDistRatio,
+              fromLat: leg.fromLat,
+              fromLon: leg.fromLon,
+              toLat: leg.toLat,
+              toLon: leg.toLon,
+            );
+            for (final pt in sliced) {
+              if (pt.length >= 2) {
+                include(pt[1], pt[0]);
+              }
             }
           }
       }
@@ -1282,14 +1489,50 @@ class _MainMapScreenState extends State<MainMapScreen> {
               ],
             ),
           ),
+          if (_pickingTarget != null)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Center(
+                  child: _CenterCrosshairPin(
+                    color: _pickingTarget == _MapPickTarget.origin
+                        ? theme.colorScheme.primary
+                        : ext.accent,
+                  ),
+                ),
+              ),
+            ),
           if (_currentSheetFraction < 0.78)
             Positioned(
+              left: TransumSpacing.lg,
               right: TransumSpacing.lg,
               bottom: gpsButtonBottom,
-              child: _MapFloatingIconButton(
-                icon: Icons.my_location,
-                tooltip: 'Pusatkan ke lokasi GPS saya',
-                onTap: () => unawaited(_requestCurrentLocation(recenter: true)),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: <Widget>[
+                  _MapFloatingIconButton(
+                    icon: Icons.my_location,
+                    tooltip: 'Pusatkan ke lokasi GPS saya',
+                    onTap: () =>
+                        unawaited(_requestCurrentLocation(recenter: true)),
+                  ),
+                  if (_pickingTarget == null &&
+                      _selectedPlace != null) ...<Widget>[
+                    const SizedBox(height: TransumSpacing.sm),
+                    SizedBox(
+                      width: double.infinity,
+                      child: _SelectedPlaceCard(
+                        place: _selectedPlace!,
+                        onRouteHere: _handleRouteToSelectedPlace,
+                        onClose: () {
+                          setState(() {
+                            _selectedPlace = null;
+                          });
+                        },
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           DraggableScrollableSheet(
@@ -1328,39 +1571,98 @@ class _MainMapScreenState extends State<MainMapScreen> {
     final theme = Theme.of(context);
 
     if (_pickingTarget != null) {
-      final label = _pickingTarget == _MapPickTarget.origin ? 'asal' : 'tujuan';
+      final isOrigin = _pickingTarget == _MapPickTarget.origin;
+      final roleLabel = isOrigin ? 'Titik Asal' : 'Titik Tujuan';
+      final accentColor = isOrigin ? theme.colorScheme.primary : ext.accent;
+      final detectedText = _isResolvingPickLabel
+          ? 'Mendeteksi alamat...'
+          : (_pickingLabel ?? 'Geser peta ke lokasi yang diinginkan');
       return Material(
         color: ext.surfaceElevated,
-        elevation: 3,
-        borderRadius: BorderRadius.circular(TransumRadius.md),
+        elevation: 4,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(TransumRadius.md),
+          side: BorderSide(color: ext.borderSubtle),
+        ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            TransumSpacing.md,
-            TransumSpacing.xs,
-            TransumSpacing.xs,
-            TransumSpacing.xs,
-          ),
-          child: Row(
+          padding: const EdgeInsets.all(TransumSpacing.sm),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Icon(
-                Icons.pin_drop_outlined,
-                size: 18,
-                color: theme.colorScheme.primary,
+              Row(
+                children: <Widget>[
+                  if (_isResolvingPickLabel)
+                    SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: accentColor,
+                      ),
+                    )
+                  else
+                    Icon(
+                      Icons.pin_drop_outlined,
+                      size: 18,
+                      color: accentColor,
+                    ),
+                  const SizedBox(width: TransumSpacing.xs),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'Geser peta untuk $roleLabel',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: ext.textMuted,
+                          ),
+                        ),
+                        Text(
+                          detectedText,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: ext.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: TransumSpacing.xs),
-              Expanded(
-                child: Text(
-                  'Ketuk peta untuk memilih titik $label',
-                  style: theme.textTheme.bodySmall,
-                ),
-              ),
-              TextButton(
-                onPressed: () {
-                  setState(() {
-                    _pickingTarget = null;
-                  });
-                },
-                child: const Text('Batal'),
+              const SizedBox(height: TransumSpacing.xs),
+              Row(
+                children: <Widget>[
+                  TextButton(
+                    onPressed: _cancelMapPicking,
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(
+                        TransumTouchTarget.minSize,
+                        TransumTouchTarget.minSize,
+                      ),
+                    ),
+                    child: const Text('Batal'),
+                  ),
+                  const SizedBox(width: TransumSpacing.xs),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: _handleConfirmPickedCenter,
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(
+                          TransumTouchTarget.minSize,
+                          TransumTouchTarget.minSize,
+                        ),
+                      ),
+                      child: const Text(
+                        'Pilih Titik Ini',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -1481,8 +1783,12 @@ class _MainMapScreenState extends State<MainMapScreen> {
                 unawaited(_startTripTracking(itinerary)),
             onStopTracking: _stopTripTracking,
             onClose: () {
+              _reverseGeocodeTimer?.cancel();
+              _reverseGeocodeSerial += 1;
               setState(() {
                 _pickingTarget = null;
+                _pickingLabel = null;
+                _isResolvingPickLabel = false;
                 _sheetMode = _SheetMode.nearbyStops;
               });
               _animateSheetTo(_sheetSnapCompact);
@@ -1522,7 +1828,7 @@ class _FloatingSearchBar extends StatelessWidget {
     final theme = Theme.of(context);
     return Semantics(
       button: true,
-      label: 'Cari halte, stasiun, atau rute',
+      label: 'Cari tempat, alamat, halte, atau stasiun',
       child: Material(
         color: ext.surface,
         elevation: 3,
@@ -1545,7 +1851,7 @@ class _FloatingSearchBar extends StatelessWidget {
                   const SizedBox(width: TransumSpacing.sm),
                   Expanded(
                     child: Text(
-                      'Cari halte, stasiun, atau rute...',
+                      'Cari tempat, alamat, halte, atau stasiun...',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodyMedium?.copyWith(
@@ -1590,6 +1896,127 @@ class _MapFloatingIconButton extends StatelessWidget {
         constraints: const BoxConstraints(
           minWidth: TransumTouchTarget.minSize,
           minHeight: TransumTouchTarget.minSize,
+        ),
+      ),
+    );
+  }
+}
+
+class _CenterCrosshairPin extends StatelessWidget {
+  const _CenterCrosshairPin({required this.color});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 48,
+        height: 48,
+        child: Stack(
+          alignment: Alignment.center,
+          children: <Widget>[
+            Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.24),
+                shape: BoxShape.circle,
+              ),
+            ),
+            Transform.translate(
+              offset: const Offset(0, -18),
+              child: Icon(
+                Icons.location_on,
+                size: 42,
+                color: color,
+                shadows: <Shadow>[
+                  Shadow(
+                    color: Colors.black.withValues(alpha: 0.25),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+class _SelectedPlaceCard extends StatelessWidget {
+  const _SelectedPlaceCard({
+    required this.place,
+    required this.onRouteHere,
+    required this.onClose,
+  });
+
+  final GeocodingResult place;
+  final VoidCallback onRouteHere;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final ext = context.transumTheme;
+    final theme = Theme.of(context);
+    return Material(
+      color: ext.surfaceElevated,
+      elevation: 4,
+      shadowColor: Colors.black.withValues(alpha: 0.18),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(TransumRadius.md),
+        side: BorderSide(color: ext.borderSubtle),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          TransumSpacing.md,
+          TransumSpacing.sm,
+          TransumSpacing.xs,
+          TransumSpacing.sm,
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(Icons.place_outlined, color: ext.accent),
+            const SizedBox(width: TransumSpacing.sm),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    place.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    place.subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: ext.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: TransumSpacing.xs),
+                  FilledButton.icon(
+                    onPressed: onRouteHere,
+                    icon: const Icon(Icons.directions, size: 18),
+                    label: const Text('Rute ke Sini'),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              onPressed: onClose,
+              tooltip: 'Tutup pilihan lokasi',
+              icon: const Icon(Icons.close),
+              constraints: const BoxConstraints(
+                minWidth: TransumTouchTarget.minSize,
+                minHeight: TransumTouchTarget.minSize,
+              ),
+            ),
+          ],
         ),
       ),
     );
