@@ -12,6 +12,7 @@ import 'haversine.dart';
 
 const int _infTime = 0x3fffffff;
 const int defaultMaxTransfers = 3;
+const double defaultMaxTransferWalkMeters = maxTransferWalkMeters;
 const double defaultMaxAccessWalkMeters = 800.0;
 const double defaultMaxEgressWalkMeters = 800.0;
 const int defaultMaxItineraries = 5;
@@ -247,7 +248,7 @@ class RaptorComputeRequest {
     required this.destination,
     required this.departureSec,
     this.maxTransfers = defaultMaxTransfers,
-    this.maxTransferWalkMeters = maxTransferWalkMeters,
+    this.maxTransferWalkMeters = defaultMaxTransferWalkMeters,
     this.maxAccessWalkMeters = defaultMaxAccessWalkMeters,
     this.maxEgressWalkMeters = defaultMaxEgressWalkMeters,
     this.maxItineraries = defaultMaxItineraries,
@@ -271,7 +272,7 @@ class PlanTripParams {
     this.departureMs,
     this.modes,
     this.maxTransfers = defaultMaxTransfers,
-    this.maxTransferWalkMeters = maxTransferWalkMeters,
+    this.maxTransferWalkMeters = defaultMaxTransferWalkMeters,
     this.maxAccessWalkMeters = defaultMaxAccessWalkMeters,
     this.maxEgressWalkMeters = defaultMaxEgressWalkMeters,
     this.maxItineraries = defaultMaxItineraries,
@@ -1472,72 +1473,74 @@ ActiveTripProgress computeActiveTripProgress(
   }
 
   final safeIndex = activeLegIndex.clamp(0, itinerary.legs.length - 1);
-  final leg = itinerary.legs[safeIndex];
+  final activeLeg = itinerary.legs[safeIndex];
   final isLastLeg = safeIndex == itinerary.legs.length - 1;
 
-  if (leg is WalkLeg) {
-    final distMeters = haversineDistanceMeters(
-      userPos.latitude,
-      userPos.longitude,
-      leg.toLat,
-      leg.toLon,
-    );
-    return ActiveTripProgress(
-      activeLegIndex: safeIndex,
-      currentStopName: leg.fromName,
-      nextStopName: leg.toName,
-      stopsRemainingInLeg: 0,
-      isOneStopBeforeAlight: false,
-      distanceToAlightMeters: distMeters,
-      hasArrived: isLastLeg && distMeters <= _walkArrivalThresholdMeters,
-    );
+  switch (activeLeg) {
+    case final WalkLeg leg:
+      final distMeters = haversineDistanceMeters(
+        userPos.latitude,
+        userPos.longitude,
+        leg.toLat,
+        leg.toLon,
+      );
+      return ActiveTripProgress(
+        activeLegIndex: safeIndex,
+        currentStopName: leg.fromName,
+        nextStopName: leg.toName,
+        stopsRemainingInLeg: 0,
+        isOneStopBeforeAlight: false,
+        distanceToAlightMeters: distMeters,
+        hasArrived: isLastLeg && distMeters <= _walkArrivalThresholdMeters,
+      );
+    case final TransitLeg leg:
+      final stopNames = <String>[
+        leg.fromStopName,
+        for (final stop in leg.intermediateStops) stop.stopName,
+        leg.toStopName,
+      ];
+      final stopCoords = <LatLon>[
+        LatLon(latitude: leg.fromLat, longitude: leg.fromLon),
+        for (final stop in leg.intermediateStops)
+          LatLon(latitude: stop.lat, longitude: stop.lon),
+        LatLon(latitude: leg.toLat, longitude: leg.toLon),
+      ];
+
+      var nearestIdx = 0;
+      var nearestDist = double.infinity;
+      for (var i = 0; i < stopCoords.length; i += 1) {
+        final dist = haversineDistanceMeters(
+          userPos.latitude,
+          userPos.longitude,
+          stopCoords[i].latitude,
+          stopCoords[i].longitude,
+        );
+        if (dist < nearestDist) {
+          nearestDist = dist;
+          nearestIdx = i;
+        }
+      }
+
+      final lastStopIdx = stopCoords.length - 1;
+      final stopsRemaining = lastStopIdx - nearestIdx;
+      final distanceToAlightMeters = haversineDistanceMeters(
+        userPos.latitude,
+        userPos.longitude,
+        leg.toLat,
+        leg.toLon,
+      );
+      final nextIdx = nearestIdx < lastStopIdx ? nearestIdx + 1 : lastStopIdx;
+      final hasArrived =
+          isLastLeg && distanceToAlightMeters <= _arrivalThresholdMeters;
+
+      return ActiveTripProgress(
+        activeLegIndex: safeIndex,
+        currentStopName: stopNames[nearestIdx],
+        nextStopName: stopNames[nextIdx],
+        stopsRemainingInLeg: stopsRemaining,
+        isOneStopBeforeAlight: stopsRemaining == 1,
+        distanceToAlightMeters: distanceToAlightMeters,
+        hasArrived: hasArrived,
+      );
   }
-
-  final stopNames = <String>[
-    leg.fromStopName,
-    for (final stop in leg.intermediateStops) stop.stopName,
-    leg.toStopName,
-  ];
-  final stopCoords = <LatLon>[
-    LatLon(latitude: leg.fromLat, longitude: leg.fromLon),
-    for (final stop in leg.intermediateStops)
-      LatLon(latitude: stop.lat, longitude: stop.lon),
-    LatLon(latitude: leg.toLat, longitude: leg.toLon),
-  ];
-
-  var nearestIdx = 0;
-  var nearestDist = double.infinity;
-  for (var i = 0; i < stopCoords.length; i += 1) {
-    final dist = haversineDistanceMeters(
-      userPos.latitude,
-      userPos.longitude,
-      stopCoords[i].latitude,
-      stopCoords[i].longitude,
-    );
-    if (dist < nearestDist) {
-      nearestDist = dist;
-      nearestIdx = i;
-    }
-  }
-
-  final lastStopIdx = stopCoords.length - 1;
-  final stopsRemaining = lastStopIdx - nearestIdx;
-  final distanceToAlightMeters = haversineDistanceMeters(
-    userPos.latitude,
-    userPos.longitude,
-    leg.toLat,
-    leg.toLon,
-  );
-  final nextIdx = nearestIdx < lastStopIdx ? nearestIdx + 1 : lastStopIdx;
-  final hasArrived = isLastLeg && distanceToAlightMeters <= _arrivalThresholdMeters;
-
-  return ActiveTripProgress(
-    activeLegIndex: safeIndex,
-    currentStopName: stopNames[nearestIdx],
-    nextStopName: stopNames[nextIdx],
-    stopsRemainingInLeg: stopsRemaining,
-    isOneStopBeforeAlight: stopsRemaining == 1,
-    distanceToAlightMeters: distanceToAlightMeters,
-    hasArrived: hasArrived,
-  );
 }

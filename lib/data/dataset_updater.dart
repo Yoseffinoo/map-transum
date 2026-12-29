@@ -113,8 +113,8 @@ class IoUpdaterFileSystem extends IoBootstrapFileSystem
     implements UpdaterFileSystem {
   const IoUpdaterFileSystem({
     super.directoryOverride,
-    http.Client? httpClient,
-  }) : _httpClient = httpClient;
+    this._httpClient,
+  });
 
   final http.Client? _httpClient;
 

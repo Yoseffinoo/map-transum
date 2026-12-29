@@ -133,8 +133,8 @@ abstract interface class BootstrapFileSystem {
 
 class MethodChannelBootstrapPlatform implements BootstrapPlatform {
   const MethodChannelBootstrapPlatform({
-    MethodChannel channel = const MethodChannel(assetsChannelName),
-  }) : _channel = channel;
+    this._channel = const MethodChannel(assetsChannelName),
+  });
 
   final MethodChannel _channel;
 

@@ -142,7 +142,6 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final ext = context.transumTheme;
-    final theme = Theme.of(context);
     final bottomPadding = MediaQuery.paddingOf(context).bottom + TransumSpacing.lg;
     final hasText = _controller.text.isNotEmpty;
     final trimmed = _controller.text.trim();
