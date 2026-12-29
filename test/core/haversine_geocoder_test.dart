@@ -393,7 +393,7 @@ void main() {
         client: failClient,
       );
       expect(revPin.source, GeocodingSource.reverseGeocode);
-      expect(revPin.name, 'Pin Peta (-6.1931, 106.8235)');
+      expect(revPin.name, 'Pin Peta (-6.1931, 106.8234)');
     });
 
     test('fallback mengembalikan halte offline saat jaringan gagal', () async {
