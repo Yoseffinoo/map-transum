@@ -26,6 +26,8 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'src/**'
+      - 'plugins/**'
+      - 'assets/fonts/**'
       - 'scripts/bundle-release-assets.mjs'
       - '.github/workflows/build-apk.yml'
 
@@ -52,7 +54,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
