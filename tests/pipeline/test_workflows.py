@@ -72,7 +72,10 @@ class TestWorkflowContracts(unittest.TestCase):
         self.assertEqual(build_props["targetSdkVersion"], 36)
 
         text = BUILD_APK_WF.read_text(encoding="utf-8")
-        self.assertIn('"platforms;android-37"', text)
+        self.assertIn("ANDROID_BUILD_TOOLS: 37.0.0", text)
+        self.assertNotIn("ANDROID_BUILD_TOOLS: 36.0.0", text)
+        self.assertIn('"platforms;android-37.0"', text)
+        self.assertNotIn('"platforms;android-37"', text)
         self.assertIn('grep -q "android.compileSdkVersion=37"', text)
         self.assertNotIn('"platforms;android-36"', text)
         self.assertNotIn('grep -q "android.compileSdkVersion=36"', text)

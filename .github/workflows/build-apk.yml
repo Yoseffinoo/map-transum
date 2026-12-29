@@ -48,7 +48,7 @@ jobs:
       GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g
       BUILD_VARIANT: ${{ inputs.build_variant || 'both' }}
       DATA_RELEASE_TAG: ${{ inputs.data_release_tag || 'data-latest' }}
-      ANDROID_BUILD_TOOLS: 36.0.0
+      ANDROID_BUILD_TOOLS: 37.0.0
       EXPO_PUBLIC_RELEASE_REPO: ${{ github.repository }}
       EXPO_PUBLIC_RELEASE_TAG: ${{ inputs.data_release_tag || 'data-latest' }}
 
@@ -88,7 +88,7 @@ jobs:
           fi
           echo "Using sdkmanager: ${SDKMANAGER} (SDK_ROOT=${SDK_ROOT})"
           yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null || true
-          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" "platforms;android-37" "build-tools;${ANDROID_BUILD_TOOLS}"
+          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" "platforms;android-37.0" "build-tools;${ANDROID_BUILD_TOOLS}"
 
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v6
