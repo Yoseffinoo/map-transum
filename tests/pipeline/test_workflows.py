@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 RELEASE_DATA_WF = ROOT / ".github" / "workflows" / "release-data.yml"
 BUILD_APK_WF = ROOT / ".github" / "workflows" / "build-apk.yml"
-APP_JSON = ROOT / "app.json"
+APP_BUILD_GRADLE = ROOT / "android" / "app" / "build.gradle.kts"
+ANDROID_MANIFEST = ROOT / "android" / "app" / "src" / "main" / "AndroidManifest.xml"
 
 
 class TestWorkflowContracts(unittest.TestCase):
@@ -34,14 +34,21 @@ class TestWorkflowContracts(unittest.TestCase):
         self.assertIn("inputs.skip_pmtiles != true", text)
         self.assertNotIn("!inputs.skip_pmtiles", text)
 
-    def test_build_apk_watches_plugins_and_offline_fonts(self) -> None:
+    def test_build_apk_watches_flutter_paths_and_offline_fonts(self) -> None:
         text = BUILD_APK_WF.read_text(encoding="utf-8")
-        self.assertIn("'plugins/**'", text)
-        self.assertIn("'assets/fonts/**'", text)
-        self.assertIn("'babel.config.js'", text)
-        self.assertIn("'metro.config.js'", text)
+        for path_entry in (
+            "'lib/**'",
+            "'android/**'",
+            "'pubspec.yaml'",
+            "'pubspec.lock'",
+            "'assets/fonts/**'",
+            "'scripts/bundle-release-assets.mjs'",
+            "'.github/workflows/build-apk.yml'",
+            "'test/**'",
+        ):
+            self.assertIn(path_entry, text)
 
-    def test_build_apk_uses_modern_actions_and_runner_android_sdk(self) -> None:
+    def test_build_apk_uses_flutter_java_21_and_modern_actions(self) -> None:
         text = BUILD_APK_WF.read_text(encoding="utf-8")
         for legacy in (
             "android-actions/setup-android@v3",
@@ -49,38 +56,51 @@ class TestWorkflowContracts(unittest.TestCase):
             "actions/setup-java@v4",
             "gradle/actions/setup-gradle@v4",
             "actions/upload-artifact@v4",
+            "npx expo prebuild",
         ):
             self.assertNotIn(legacy, text)
         for current in (
-            "actions/setup-node@v7",
             "actions/setup-java@v6",
-            "gradle/actions/setup-gradle@v6",
+            "java-version: '21'",
+            "distribution: temurin",
+            "subosito/flutter-action@v2",
+            "channel: stable",
+            "node scripts/bundle-release-assets.mjs",
+            "--out-dir android/app/src/main/assets",
+            "flutter pub get",
+            "flutter analyze",
+            "flutter test",
+            "flutter build apk --release",
+            "--target-platform android-arm64",
+            "--dart-define=RELEASE_REPO=",
+            "--dart-define=RELEASE_TAG=",
             "actions/upload-artifact@v7",
-            "ANDROID_HOME",
-            "sdkmanager",
+            "transum-map-release-arm64-v8a",
+            "build/app/outputs/flutter-apk/app-release.apk",
         ):
             self.assertIn(current, text)
 
-    def test_android_compile_sdk_is_37_for_expo_58_aars(self) -> None:
-        app_cfg = json.loads(APP_JSON.read_text(encoding="utf-8"))
-        plugins = app_cfg["expo"]["plugins"]
-        build_props = next(
-            p[1]["android"]
-            for p in plugins
-            if isinstance(p, list) and p[0] == "expo-build-properties"
-        )
-        self.assertEqual(build_props["minSdkVersion"], 29)
-        self.assertEqual(build_props["compileSdkVersion"], 37)
-        self.assertEqual(build_props["targetSdkVersion"], 36)
+    def test_android_gradle_and_manifest_constraints(self) -> None:
+        gradle = APP_BUILD_GRADLE.read_text(encoding="utf-8")
+        self.assertIn('namespace = "com.personal.transummap"', gradle)
+        self.assertIn('applicationId = "com.personal.transummap"', gradle)
+        self.assertIn("minSdk = 29", gradle)
+        self.assertIn("targetSdk = 36", gradle)
+        self.assertIn("arm64-v8a", gradle)
+        self.assertIn("JavaVersion.VERSION_21", gradle)
+        self.assertIn("JvmTarget.JVM_21", gradle)
 
-        text = BUILD_APK_WF.read_text(encoding="utf-8")
-        self.assertIn("ANDROID_BUILD_TOOLS: 37.0.0", text)
-        self.assertNotIn("ANDROID_BUILD_TOOLS: 36.0.0", text)
-        self.assertIn('"platforms;android-37.0"', text)
-        self.assertNotIn('"platforms;android-37"', text)
-        self.assertIn('grep -q "android.compileSdkVersion=37"', text)
-        self.assertNotIn('"platforms;android-36"', text)
-        self.assertNotIn('grep -q "android.compileSdkVersion=36"', text)
+        manifest = ANDROID_MANIFEST.read_text(encoding="utf-8")
+        for perm in (
+            "android.permission.INTERNET",
+            "android.permission.ACCESS_COARSE_LOCATION",
+            "android.permission.ACCESS_FINE_LOCATION",
+            "android.permission.VIBRATE",
+        ):
+            self.assertIn(perm, manifest)
+        self.assertNotIn("ACCESS_BACKGROUND_LOCATION", manifest)
+        self.assertIn('android:windowSoftInputMode="adjustResize"', manifest)
+        self.assertIn('android:enableOnBackInvokedCallback="true"', manifest)
 
 
 if __name__ == "__main__":

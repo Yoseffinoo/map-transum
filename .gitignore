@@ -1,11 +1,28 @@
-# Dependency dan hasil build
+# Dependency dan hasil build lama (React Native) serta Flutter
 node_modules/
 dist/
 coverage/
-android/
 ios/
 .expo/
 .metro-health-check*
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+
+# Artefak lokal Android yang tidak boleh di-commit
+android/local.properties
+android/.gradle/
+android/app/build/
+android/build/
+android/gradlew
+android/gradlew.bat
+android/gradle/wrapper/gradle-wrapper.jar
+android/app/src/main/assets/transit.sqlite
+android/app/src/main/assets/jabodetabek.pmtiles
+android/app/src/main/assets/manifest.json
+android/app/src/main/assets/fonts/
 
 # Artefak data dan paket Android biner
 *.sqlite
@@ -21,6 +38,7 @@ ios/
 *.jks
 *.keystore
 *.p12
+android/keystore.properties
 .env
 .env.*
 

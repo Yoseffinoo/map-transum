@@ -1,0 +1,27 @@
+name: transum_map
+description: Peta transportasi umum Jabodetabek offline mandiri berbasis Flutter dan MapLibre.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+  flutter: '>=3.44.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  crypto: ^3.0.8
+  geolocator: ^14.2.0
+  http: ^1.7.0
+  maplibre_gl: ^0.28.2
+  path: ^1.9.1
+  path_provider: ^2.1.7
+  sqflite: ^2.4.8
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
