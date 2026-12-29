@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 RELEASE_DATA_WF = ROOT / ".github" / "workflows" / "release-data.yml"
 BUILD_APK_WF = ROOT / ".github" / "workflows" / "build-apk.yml"
+APP_JSON = ROOT / "app.json"
 
 
 class TestWorkflowContracts(unittest.TestCase):
@@ -56,6 +58,24 @@ class TestWorkflowContracts(unittest.TestCase):
             "sdkmanager",
         ):
             self.assertIn(current, text)
+
+    def test_android_compile_sdk_is_37_for_expo_58_aars(self) -> None:
+        app_cfg = json.loads(APP_JSON.read_text(encoding="utf-8"))
+        plugins = app_cfg["expo"]["plugins"]
+        build_props = next(
+            p[1]["android"]
+            for p in plugins
+            if isinstance(p, list) and p[0] == "expo-build-properties"
+        )
+        self.assertEqual(build_props["minSdkVersion"], 29)
+        self.assertEqual(build_props["compileSdkVersion"], 37)
+        self.assertEqual(build_props["targetSdkVersion"], 36)
+
+        text = BUILD_APK_WF.read_text(encoding="utf-8")
+        self.assertIn('"platforms;android-37"', text)
+        self.assertIn('grep -q "android.compileSdkVersion=37"', text)
+        self.assertNotIn('"platforms;android-36"', text)
+        self.assertNotIn('grep -q "android.compileSdkVersion=36"', text)
 
 
 if __name__ == "__main__":
