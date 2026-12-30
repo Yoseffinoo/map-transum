@@ -30,11 +30,6 @@ class _FakeStopSearchRepo implements TransitRepository {
   Future<void> close() async {}
 
   @override
-  Future<List<VehicleEstimate>> estimateVehiclesInBounds(TransitFeedQuery params) {
-    throw UnimplementedError();
-  }
-
-  @override
   Future<List<int>> getActiveServiceIds(int dateYyyymmdd, int weekdayBit) {
     throw UnimplementedError();
   }
@@ -81,11 +76,6 @@ class _FakeStopSearchRepo implements TransitRepository {
   }
 
   @override
-  Future<ShapeRecord?> getShapeById(int shapeId) {
-    throw UnimplementedError();
-  }
-
-  @override
   Future<List<ShapeRecord>> getShapesInBounds(ShapesInBoundsQuery params) {
     throw UnimplementedError();
   }
@@ -97,11 +87,6 @@ class _FakeStopSearchRepo implements TransitRepository {
 
   @override
   Future<List<StopRecord>> getStopsInBounds(StopsInBoundsQuery params) {
-    throw UnimplementedError();
-  }
-
-  @override
-  Future<List<TransferRecord>> getTransfersFromStops(List<int> stopIds) {
     throw UnimplementedError();
   }
 

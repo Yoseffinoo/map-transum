@@ -1,8 +1,9 @@
 import 'dart:math' as math;
 
+import '../feed/polyline.dart' show decodePolylineToLngLat;
 import '../models/transit_models.dart';
 
-const double _polylineScale = 1e5;
+export '../feed/polyline.dart' show decodePolylineToLngLat;
 
 const Map<TransitMode, String> _defaultModeHex = <TransitMode, String>{
   TransitMode.tjBrt: '#00529B',
@@ -143,61 +144,6 @@ class ItineraryGeoJsonBundle {
   final Map<String, dynamic> walkLines;
   final Map<String, dynamic> itineraryStops;
   final Map<String, dynamic> tripPins;
-}
-
-/// Mendekode Google Encoded Polyline presisi 1e5 menjadi daftar koordinat `[lon, lat]`.
-List<List<double>> decodePolylineToLngLat(String encoded) {
-  if (encoded.isEmpty) {
-    return <List<double>>[];
-  }
-
-  final coords = <List<double>>[];
-  var index = 0;
-  final length = encoded.length;
-  var lat = 0;
-  var lon = 0;
-
-  while (index < length) {
-    var shift = 0;
-    var result = 0;
-    var completed = false;
-
-    while (index < length) {
-      final byte = encoded.codeUnitAt(index) - 63;
-      index += 1;
-      result |= (byte & 0x1f) << shift;
-      shift += 5;
-      if (byte < 0x20) {
-        completed = true;
-        break;
-      }
-    }
-    if (!completed) break;
-    final deltaLat = (result & 1) != 0 ? ~(result >> 1) : (result >> 1);
-    lat += deltaLat;
-
-    shift = 0;
-    result = 0;
-    completed = false;
-
-    while (index < length) {
-      final byte = encoded.codeUnitAt(index) - 63;
-      index += 1;
-      result |= (byte & 0x1f) << shift;
-      shift += 5;
-      if (byte < 0x20) {
-        completed = true;
-        break;
-      }
-    }
-    if (!completed) break;
-    final deltaLon = (result & 1) != 0 ? ~(result >> 1) : (result >> 1);
-    lon += deltaLon;
-
-    coords.add(<double>[lon / _polylineScale, lat / _polylineScale]);
-  }
-
-  return coords;
 }
 
 /// Membangun koleksi jalur rel abu-abu netral tipis untuk tampilan default.

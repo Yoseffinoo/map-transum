@@ -50,6 +50,7 @@ class OsrmWalkingRouter implements WalkingRouteProvider {
   });
 
   final http.Client? _httpClient;
+  http.Client? _ownedClient;
   final String endpointBaseUrl;
   final Duration timeout;
   final String userAgent;
@@ -189,8 +190,7 @@ class OsrmWalkingRouter implements WalkingRouteProvider {
       '$cleanBase/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson',
     );
 
-    final ownsClient = _httpClient == null;
-    final activeClient = _httpClient ?? http.Client();
+    final activeClient = _httpClient ?? (_ownedClient ??= http.Client());
     try {
       final response = await activeClient
           .get(
@@ -212,14 +212,16 @@ class OsrmWalkingRouter implements WalkingRouteProvider {
       return parsed;
     } on Object {
       return null;
-    } finally {
-      if (ownsClient) {
-        activeClient.close();
-      }
     }
   }
 
   void clearCache() {
+    _cache.clear();
+  }
+
+  void dispose() {
+    _ownedClient?.close();
+    _ownedClient = null;
     _cache.clear();
   }
 }
@@ -232,7 +234,8 @@ Future<Itinerary> enrichItineraryWalkingLegs(
   Duration requestSpacing = osrmRequestSpacing,
   Future<void> Function(Duration duration)? delayFn,
 }) async {
-  final activeProvider = provider ?? OsrmWalkingRouter();
+  final ownedRouter = provider == null ? OsrmWalkingRouter() : null;
+  final activeProvider = provider ?? ownedRouter!;
   final wait = delayFn ?? Future<void>.delayed;
   final updatedLegs = List<ItineraryLeg>.from(itinerary.legs);
 
@@ -241,42 +244,46 @@ Future<Itinerary> enrichItineraryWalkingLegs(
   var deltaWalkDurationSec = 0;
   var anyChanged = false;
 
-  for (var i = 0; i < updatedLegs.length; i += 1) {
-    final leg = updatedLegs[i];
-    if (leg is! WalkLeg) {
-      continue;
-    }
-    if (enrichedCount >= _maxWalkingLegsPerItinerary) {
-      break;
-    }
-    if (networkCallsMade > 0 &&
-        activeProvider is OsrmWalkingRouter &&
-        requestSpacing > Duration.zero) {
-      await wait(requestSpacing);
-    }
+  try {
+    for (var i = 0; i < updatedLegs.length; i += 1) {
+      final leg = updatedLegs[i];
+      if (leg is! WalkLeg) {
+        continue;
+      }
+      if (enrichedCount >= _maxWalkingLegsPerItinerary) {
+        break;
+      }
+      if (networkCallsMade > 0 &&
+          activeProvider is OsrmWalkingRouter &&
+          requestSpacing > Duration.zero) {
+        await wait(requestSpacing);
+      }
 
-    final geometry = await activeProvider.fetchWalkingRoute(
-      fromLat: leg.fromLat,
-      fromLon: leg.fromLon,
-      toLat: leg.toLat,
-      toLon: leg.toLon,
-    );
-    enrichedCount += 1;
-    if (activeProvider is OsrmWalkingRouter &&
-        activeProvider.lastCallUsedNetwork) {
-      networkCallsMade += 1;
-    }
-
-    if (geometry != null) {
-      final newWalkLeg = leg.copyWith(
-        walkingCoordinates: geometry.coordinates,
-        distanceMeters: geometry.distanceMeters,
-        durationSec: geometry.durationSec,
+      final geometry = await activeProvider.fetchWalkingRoute(
+        fromLat: leg.fromLat,
+        fromLon: leg.fromLon,
+        toLat: leg.toLat,
+        toLon: leg.toLon,
       );
-      deltaWalkDurationSec += geometry.durationSec - leg.durationSec;
-      updatedLegs[i] = newWalkLeg;
-      anyChanged = true;
+      enrichedCount += 1;
+      if (activeProvider is OsrmWalkingRouter &&
+          activeProvider.lastCallUsedNetwork) {
+        networkCallsMade += 1;
+      }
+
+      if (geometry != null) {
+        final newWalkLeg = leg.copyWith(
+          walkingCoordinates: geometry.coordinates,
+          distanceMeters: geometry.distanceMeters,
+          durationSec: geometry.durationSec,
+        );
+        deltaWalkDurationSec += geometry.durationSec - leg.durationSec;
+        updatedLegs[i] = newWalkLeg;
+        anyChanged = true;
+      }
     }
+  } finally {
+    ownedRouter?.dispose();
   }
 
   if (!anyChanged) {

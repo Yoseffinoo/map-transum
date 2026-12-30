@@ -70,7 +70,7 @@ class VehicleRouteSheet extends StatelessWidget {
               TransumSpacing.lg,
               TransumSpacing.sm,
               TransumSpacing.sm,
-              TransumSpacing.md,
+              TransumSpacing.sm,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -166,14 +166,17 @@ class VehicleRouteSheet extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: TransumSpacing.md),
+                const SizedBox(height: TransumSpacing.sm),
                 Padding(
                   padding: const EdgeInsets.only(right: TransumSpacing.sm),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       Container(
-                        padding: const EdgeInsets.all(TransumSpacing.md),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: TransumSpacing.md,
+                          vertical: TransumSpacing.sm,
+                        ),
                         decoration: BoxDecoration(
                           color: ext.surfaceMuted,
                           borderRadius: BorderRadius.circular(TransumRadius.md),
@@ -250,7 +253,7 @@ class VehicleRouteSheet extends StatelessWidget {
                         icon: const Icon(Icons.my_location, size: 18),
                         label: const Text('Pusatkan ke Armada'),
                       ),
-                      const SizedBox(height: TransumSpacing.lg),
+                      const SizedBox(height: TransumSpacing.md),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: <Widget>[
@@ -292,7 +295,7 @@ class VehicleRouteSheet extends StatelessWidget {
                 TransumSpacing.lg,
                 0,
                 TransumSpacing.lg,
-                bottomInset + TransumSpacing.xl,
+                bottomInset + TransumSpacing.xxl,
               ),
               child: Text(
                 activeVehicle.nextStopName != null
@@ -310,7 +313,7 @@ class VehicleRouteSheet extends StatelessWidget {
               TransumSpacing.lg,
               0,
               TransumSpacing.lg,
-              bottomInset + TransumSpacing.xl,
+              bottomInset + TransumSpacing.xxl,
             ),
             sliver: SliverList.builder(
               itemCount: upcomingStops.length,

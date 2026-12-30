@@ -594,6 +594,142 @@ void main() {
       expect(arrived.hasArrived, isTrue);
     });
 
+    test('computeActiveTripProgress maju otomatis WalkLeg -> TransitLeg -> TransitLeg', () {
+      const multiLegItinerary = Itinerary(
+        id: 'it-auto-advance',
+        departureSec: 28800,
+        arrivalSec: 30000,
+        totalDurationSec: 1200,
+        totalWalkMeters: 300.0,
+        totalFareIdr: 6500,
+        transferCount: 1,
+        legs: <ItineraryLeg>[
+          WalkLeg(
+            fromName: 'Rumah',
+            toName: 'Halte A',
+            fromLat: -6.2500,
+            fromLon: 106.8000,
+            toLat: -6.2470,
+            toLon: 106.8000,
+            distanceMeters: 330.0,
+            durationSec: 280,
+          ),
+          TransitLeg(
+            mode: TransitMode.tjBrt,
+            routeId: 1,
+            routeGtfsId: 'tj:1',
+            routeShortName: '1',
+            routeLongName: 'Koridor 1',
+            routeColor: '#00529B',
+            headsign: 'Kota',
+            tripId: 10,
+            fromStopId: 1,
+            fromStopName: 'Halte A',
+            fromStopSequence: 1,
+            fromLat: -6.2470,
+            fromLon: 106.8000,
+            toStopId: 3,
+            toStopName: 'Halte C',
+            toStopSequence: 3,
+            toLat: -6.2200,
+            toLon: 106.8000,
+            departureSec: 29100,
+            arrivalSec: 29500,
+            durationSec: 400,
+            stopCount: 2,
+            baseFareIdr: 3500,
+            encodedPolyline: null,
+            isFrequencyBased: true,
+            intermediateStops: <LegIntermediateStop>[
+              LegIntermediateStop(
+                stopId: 2,
+                stopName: 'Halte B',
+                stopSequence: 2,
+                lat: -6.2330,
+                lon: 106.8000,
+                arrivalSec: 29300,
+                departureSec: 29300,
+              ),
+            ],
+          ),
+          TransitLeg(
+            mode: TransitMode.mrt,
+            routeId: 2,
+            routeGtfsId: 'mrt:M1',
+            routeShortName: 'M1',
+            routeLongName: 'MRT Jakarta',
+            routeColor: '#0055A5',
+            headsign: 'Bundaran HI',
+            tripId: 20,
+            fromStopId: 3,
+            fromStopName: 'Halte C',
+            fromStopSequence: 1,
+            fromLat: -6.2200,
+            fromLon: 106.8000,
+            toStopId: 4,
+            toStopName: 'Bundaran HI',
+            toStopSequence: 2,
+            toLat: -6.1930,
+            toLon: 106.8230,
+            departureSec: 29600,
+            arrivalSec: 30000,
+            durationSec: 400,
+            stopCount: 1,
+            baseFareIdr: 3000,
+            encodedPolyline: null,
+            isFrequencyBased: false,
+          ),
+        ],
+      );
+
+      // Jauh dari halte naik -> tetap di leg 0 (WalkLeg).
+      final onWalk = computeActiveTripProgress(
+        multiLegItinerary,
+        const LatLon(latitude: -6.2495, longitude: 106.8000),
+        0,
+      );
+      expect(onWalk.activeLegIndex, 0);
+      expect(onWalk.hasArrived, isFalse);
+
+      // Dekat <= 50 m dari halte naik (0.0002 deg ~ 22 m) -> maju ke leg 1.
+      final reachedBoard = computeActiveTripProgress(
+        multiLegItinerary,
+        const LatLon(latitude: -6.2472, longitude: 106.8000),
+        0,
+      );
+      expect(reachedBoard.activeLegIndex, 1);
+      expect(reachedBoard.currentStopName, 'Halte A');
+
+      // 1 halte sebelum turun di leg 1 (di Halte B).
+      final oneBeforeAlight = computeActiveTripProgress(
+        multiLegItinerary,
+        const LatLon(latitude: -6.2330, longitude: 106.8000),
+        1,
+      );
+      expect(oneBeforeAlight.activeLegIndex, 1);
+      expect(oneBeforeAlight.stopsRemainingInLeg, 1);
+      expect(oneBeforeAlight.isOneStopBeforeAlight, isTrue);
+
+      // Dekat <= 100 m dari halte turun leg 1 (0.0004 deg ~ 44 m) -> maju dari leg 1 ke leg 2.
+      final transferred = computeActiveTripProgress(
+        multiLegItinerary,
+        const LatLon(latitude: -6.2204, longitude: 106.8000),
+        1,
+      );
+      expect(transferred.activeLegIndex, 2);
+      expect(transferred.currentStopName, 'Halte C');
+      expect(transferred.hasArrived, isFalse);
+
+      // Tiba di halte akhir leg 2.
+      final finalStop = computeActiveTripProgress(
+        multiLegItinerary,
+        const LatLon(latitude: -6.1930, longitude: 106.8230),
+        2,
+      );
+      expect(finalStop.activeLegIndex, 2);
+      expect(finalStop.hasArrived, isTrue);
+    });
+
     test('planTrip memperluas radius otomatis ke 1500 m bila kosong pada 800 m', () async {
       // Stop 1 berada ~1.3 km di selatan titik asal (-6.2117 -> -6.2000).
       final snapshot = RoutingNetworkSnapshot(
@@ -726,11 +862,6 @@ class _FakeSnapshotRepo implements TransitRepository {
   Future<void> close() async {}
 
   @override
-  Future<List<VehicleEstimate>> estimateVehiclesInBounds(TransitFeedQuery params) {
-    throw UnimplementedError();
-  }
-
-  @override
   Future<List<int>> getActiveServiceIds(int dateYyyymmdd, int weekdayBit) {
     throw UnimplementedError();
   }
@@ -775,11 +906,6 @@ class _FakeSnapshotRepo implements TransitRepository {
   }
 
   @override
-  Future<ShapeRecord?> getShapeById(int shapeId) {
-    throw UnimplementedError();
-  }
-
-  @override
   Future<List<ShapeRecord>> getShapesInBounds(ShapesInBoundsQuery params) {
     throw UnimplementedError();
   }
@@ -791,11 +917,6 @@ class _FakeSnapshotRepo implements TransitRepository {
 
   @override
   Future<List<StopRecord>> getStopsInBounds(StopsInBoundsQuery params) {
-    throw UnimplementedError();
-  }
-
-  @override
-  Future<List<TransferRecord>> getTransfersFromStops(List<int> stopIds) {
     throw UnimplementedError();
   }
 

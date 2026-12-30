@@ -18,11 +18,13 @@ class _FakeFeedRepository implements TransitRepository {
 
   final List<ActiveTripForEstimation> activeTrips;
   final List<UpcomingStop> upcomingStops;
+  int activeTripsCallCount = 0;
 
   @override
   Future<List<ActiveTripForEstimation>> getActiveTripsInBounds(
     TransitFeedQuery params,
   ) async {
+    activeTripsCallCount += 1;
     return activeTrips;
   }
 
@@ -37,11 +39,6 @@ class _FakeFeedRepository implements TransitRepository {
 
   @override
   Future<void> close() async {}
-
-  @override
-  Future<List<VehicleEstimate>> estimateVehiclesInBounds(TransitFeedQuery params) {
-    throw UnimplementedError();
-  }
 
   @override
   Future<List<int>> getActiveServiceIds(int dateYyyymmdd, int weekdayBit) {
@@ -88,11 +85,6 @@ class _FakeFeedRepository implements TransitRepository {
   }
 
   @override
-  Future<ShapeRecord?> getShapeById(int shapeId) {
-    throw UnimplementedError();
-  }
-
-  @override
   Future<List<ShapeRecord>> getShapesInBounds(ShapesInBoundsQuery params) {
     throw UnimplementedError();
   }
@@ -104,11 +96,6 @@ class _FakeFeedRepository implements TransitRepository {
 
   @override
   Future<List<StopRecord>> getStopsInBounds(StopsInBoundsQuery params) {
-    throw UnimplementedError();
-  }
-
-  @override
-  Future<List<TransferRecord>> getTransfersFromStops(List<int> stopIds) {
     throw UnimplementedError();
   }
 
@@ -320,6 +307,130 @@ void main() {
       );
       expect(brtDetail, isNotNull);
       expect(brtDetail!.headwaySec, 600);
+    });
+
+    test('headwaySec akurat dari 2 jendela frekuensi dan cache activeTrips 2 menit', () async {
+      final tjLine = encodePolyline(
+        const <PolylinePoint>[
+          PolylinePoint(lat: -6.23, lon: 106.81),
+          PolylinePoint(lat: -6.21, lon: 106.83),
+          PolylinePoint(lat: -6.19, lon: 106.85),
+        ],
+      );
+      // 08:25:00 WIB -> berada di jendela 1 (headway 300 s, 07:00-08:30) dan jendela 2 (headway 900 s, 08:30-10:00).
+      final baseMs = DateTime.utc(2026, 12, 28, 1, 25).millisecondsSinceEpoch;
+      final repo = _FakeFeedRepository(
+        activeTrips: <ActiveTripForEstimation>[
+          ActiveTripForEstimation(
+            tripId: 77,
+            routeId: 2,
+            routeGtfsId: 'tj:9',
+            routeShortName: '9',
+            routeLongName: 'Pinang Ranti - Pluit',
+            routeColor: '#00529B',
+            mode: TransitMode.tjBrt,
+            baseFareIdr: 3500,
+            headsign: 'Pluit',
+            shapeId: 770,
+            encodedPolyline: tjLine,
+            totalDistM: 6000.0,
+            startSec: 25200,
+            endSec: 36000,
+            isFrequencyBased: true,
+            serviceDayOffset: 0,
+            frequencies: const <FrequencyRecord>[
+              FrequencyRecord(
+                id: 1,
+                tripId: 77,
+                startSec: 25200, // 07:00
+                endSec: 30600, // 08:30
+                headwaySec: 300,
+                exactTimes: 0,
+              ),
+              FrequencyRecord(
+                id: 2,
+                tripId: 77,
+                startSec: 30600, // 08:30
+                endSec: 36000, // 10:00
+                headwaySec: 900,
+                exactTimes: 0,
+              ),
+            ],
+            stopTimes: const <ActiveTripStopTime>[
+              ActiveTripStopTime(
+                stopSequence: 1,
+                stopId: 11,
+                arrivalSec: 18000,
+                departureSec: 18000,
+                shapeDistRatio: 0.0,
+              ),
+              ActiveTripStopTime(
+                stopSequence: 2,
+                stopId: 12,
+                arrivalSec: 19800,
+                departureSec: 19800,
+                shapeDistRatio: 1.0,
+              ),
+            ],
+          ),
+        ],
+        upcomingStops: const <UpcomingStop>[],
+      );
+
+      final provider = ScheduleFeedProvider(repo);
+
+      // 5 panggilan beruntun dalam 10 detik pada bounds sama -> tepat 1x query repository.
+      List<VehicleEstimate> lastList = const <VehicleEstimate>[];
+      for (var i = 0; i < 5; i += 1) {
+        lastList = await provider.getVehiclesWithZoom(
+          TransitFeedQuery(
+            nowMs: baseMs + i * 2000,
+            bounds: _centralJakartaBounds,
+            modes: const <TransitMode>[TransitMode.tjBrt],
+          ),
+          zoom: 12.0,
+        );
+      }
+      expect(repo.activeTripsCallCount, 1);
+      expect(lastList, isNotEmpty);
+      expect(
+        lastList.every((VehicleEstimate v) => v.headwaySec == 300),
+        isTrue,
+      );
+
+      // Ganti bucket 2 menit (08:35 WIB) -> query ulang dan jendela 2 (900 s) aktif.
+      final nextBucketMs =
+          DateTime.utc(2026, 12, 28, 1, 35).millisecondsSinceEpoch;
+      final afterSwitch = await provider.getVehiclesWithZoom(
+        TransitFeedQuery(
+          nowMs: nextBucketMs,
+          bounds: _centralJakartaBounds,
+          modes: const <TransitMode>[TransitMode.tjBrt],
+        ),
+        zoom: 12.0,
+      );
+      expect(repo.activeTripsCallCount, 2);
+      expect(
+        afterSwitch.any((VehicleEstimate v) => v.headwaySec == 900),
+        isTrue,
+      );
+
+      // Geser bounds keluar margin 0.02 derajat -> query ulang dipanggil.
+      const shiftedBounds = ViewportBounds(
+        west: 106.82,
+        south: -6.25,
+        east: 106.90,
+        north: -6.16,
+      );
+      await provider.getVehiclesWithZoom(
+        TransitFeedQuery(
+          nowMs: nextBucketMs,
+          bounds: shiftedBounds,
+          modes: const <TransitMode>[TransitMode.tjBrt],
+        ),
+        zoom: 12.0,
+      );
+      expect(repo.activeTripsCallCount, 3);
     });
 
     test('mendukung trip lintas tengah malam serviceDayOffset -1', () {

@@ -6,7 +6,6 @@ import 'dart:math' as math;
 
 import 'package:sqflite/sqflite.dart';
 
-import '../feed/polyline.dart';
 import '../feed/schedule_estimator.dart';
 import '../models/transit_models.dart';
 import '../routing/haversine.dart';
@@ -340,10 +339,10 @@ class SqliteTransitRepository implements TransitRepository {
   SqliteTransitRepository(this._db);
 
   final SqliteExecutor _db;
-  final Map<int, DecodedPolyline> _polylineCache = <int, DecodedPolyline>{};
   Map<String, String>? _cachedMeta;
   Map<int, _ShapeRouteMeta>? _cachedShapeRouteMeta;
   Map<int, String>? _cachedStopNames;
+  Map<int, int>? _cachedFreqTripOriginDepSec;
   String? _cachedSnapshotKey;
   RoutingNetworkSnapshot? _cachedSnapshot;
 
@@ -735,23 +734,6 @@ class SqliteTransitRepository implements TransitRepository {
   }
 
   @override
-  Future<ShapeRecord?> getShapeById(int shapeId) async {
-    final rows = await _db.queryAll(
-      '''SELECT id, gtfs_id, mode, encoded_polyline, total_dist_m,
-                min_lat, max_lat, min_lon, max_lon, min_zoom
-         FROM shapes
-         WHERE id = ?
-         LIMIT 1''',
-      <Object?>[shapeId],
-    );
-    if (rows.isEmpty) {
-      return null;
-    }
-    final metaByShapeId = await _getShapeRouteMetaMap();
-    return _mapShapeRow(rows.first, metaByShapeId[shapeId]);
-  }
-
-  @override
   Future<List<StopDeparture>> getNextDeparturesForStop(
     NextDeparturesQuery params,
   ) async {
@@ -765,165 +747,6 @@ class SqliteTransitRepository implements TransitRepository {
       safeWindow,
     );
     return map[params.stopId] ?? const <StopDeparture>[];
-  }
-
-  // Mengambil hingga `limit` jadwal keberangkatan berikutnya untuk kombinasi rute dan halte tertentu.
-  Future<List<UpcomingDeparture>> getNextDeparturesForRouteStop(
-    int routeId,
-    int stopId,
-    int nowSec, {
-    int limit = 3,
-    int? nowMs,
-    int windowSec = _defaultDepartureWindowSec,
-  }) async {
-    if (limit <= 0) {
-      return const <UpcomingDeparture>[];
-    }
-    final jst = getJakartaServiceTime(
-      nowMs ?? DateTime.now().millisecondsSinceEpoch,
-    );
-    final serviceIds = await getActiveServiceIds(
-      jst.dateYyyymmdd,
-      jst.weekdayBit,
-    );
-    if (serviceIds.isEmpty) {
-      return const <UpcomingDeparture>[];
-    }
-
-    final maxDepSec = nowSec + windowSec;
-    final candidates = <UpcomingDeparture>[];
-
-    final ttRows = await _db.queryAll(
-      '''SELECT st.departure_sec
-         FROM stop_times st
-         JOIN trips t ON t.id = st.trip_id
-         WHERE t.route_id = ?
-           AND st.stop_id = ?
-           AND st.departure_sec BETWEEN ? AND ?
-           AND st.pickup_type != 1
-           AND t.is_frequency_based = 0
-           AND t.service_id IN (${_placeholders(serviceIds.length)})
-         ORDER BY st.departure_sec ASC
-         LIMIT ?''',
-      <Object?>[routeId, stopId, nowSec, maxDepSec, ...serviceIds, limit * 2],
-    );
-    for (final row in ttRows) {
-      final dep = _asInt(row['departure_sec']);
-      candidates.add(
-        UpcomingDeparture(
-          departureSec: dep,
-          countdownSec: math.max(0, dep - nowSec),
-          isFrequencyBased: false,
-        ),
-      );
-    }
-
-    final fqRows = await _db.queryAll(
-      '''SELECT st.departure_sec,
-                (SELECT st0.departure_sec FROM stop_times st0 WHERE st0.trip_id = t.id ORDER BY st0.stop_sequence ASC LIMIT 1) AS trip_origin_dep_sec,
-                f.start_sec AS freq_start_sec,
-                f.end_sec AS freq_end_sec,
-                f.headway_sec
-         FROM stop_times st
-         JOIN trips t ON t.id = st.trip_id
-         JOIN frequencies f ON f.trip_id = t.id
-         WHERE t.route_id = ?
-           AND st.stop_id = ?
-           AND st.pickup_type != 1
-           AND t.is_frequency_based = 1
-           AND t.service_id IN (${_placeholders(serviceIds.length)})''',
-      <Object?>[routeId, stopId, ...serviceIds],
-    );
-    for (final row in fqRows) {
-      final headway = _asInt(row['headway_sec']);
-      if (headway <= 0) {
-        continue;
-      }
-      final offset = math.max(
-        0,
-        _asInt(row['departure_sec']) - _asInt(row['trip_origin_dep_sec']),
-      );
-      final freqStart = _asInt(row['freq_start_sec']);
-      final freqEnd = _asInt(row['freq_end_sec']);
-      final minDispatch = nowSec - offset;
-      var dispatch = minDispatch <= freqStart
-          ? freqStart
-          : freqStart + ((minDispatch - freqStart) / headway).ceil() * headway;
-      for (var i = 0; i < limit && dispatch <= freqEnd; i += 1) {
-        final dep = dispatch + offset;
-        if (dep >= nowSec && dep <= maxDepSec) {
-          candidates.add(
-            UpcomingDeparture(
-              departureSec: dep,
-              countdownSec: math.max(0, dep - nowSec),
-              isFrequencyBased: true,
-              headwaySec: headway,
-            ),
-          );
-        }
-        dispatch += headway;
-      }
-    }
-
-    candidates.sort(
-      (UpcomingDeparture a, UpcomingDeparture b) =>
-          a.departureSec.compareTo(b.departureSec),
-    );
-    final seenDep = <int>{};
-    final result = <UpcomingDeparture>[];
-    for (final item in candidates) {
-      if (seenDep.add(item.departureSec)) {
-        result.add(item);
-        if (result.length >= limit) {
-          break;
-        }
-      }
-    }
-    return result;
-  }
-
-  // Mengambil daftar halte perantara antara sequence naik dan turun (eksklusif).
-  Future<List<LegIntermediateStop>> getLegIntermediateStops(
-    int tripId,
-    int fromSeq,
-    int toSeq, {
-    int? boardDepartureSec,
-  }) async {
-    final rows = await _db.queryAll(
-      '''SELECT st.stop_sequence, st.stop_id, s.name AS stop_name, s.lat, s.lon,
-                st.arrival_sec, st.departure_sec
-         FROM stop_times st
-         JOIN stops s ON s.id = st.stop_id
-         WHERE st.trip_id = ?
-           AND st.stop_sequence >= ?
-           AND st.stop_sequence <= ?
-         ORDER BY st.stop_sequence ASC''',
-      <Object?>[tripId, fromSeq, toSeq],
-    );
-    if (rows.length <= 2) {
-      return const <LegIntermediateStop>[];
-    }
-
-    final firstDep = _asInt(rows.first['departure_sec']);
-    final timeShift =
-        boardDepartureSec != null ? boardDepartureSec - firstDep : 0;
-
-    final result = <LegIntermediateStop>[];
-    for (var i = 1; i < rows.length - 1; i += 1) {
-      final row = rows[i];
-      result.add(
-        LegIntermediateStop(
-          stopId: _asInt(row['stop_id']),
-          stopName: _asString(row['stop_name']),
-          stopSequence: _asInt(row['stop_sequence']),
-          lat: _asDouble(row['lat']),
-          lon: _asDouble(row['lon']),
-          arrivalSec: _asInt(row['arrival_sec']) + timeShift,
-          departureSec: _asInt(row['departure_sec']) + timeShift,
-        ),
-      );
-    }
-    return result;
   }
 
   @override
@@ -1019,37 +842,6 @@ class SqliteTransitRepository implements TransitRepository {
     return upcoming;
   }
 
-  // Mengambil interval headway aktif (detik) untuk trip berbasis frekuensi pada waktu nowMs.
-  Future<int?> getActiveHeadwayForTrip(int tripId, int nowMs) async {
-    final freqRows = await _db.queryAll(
-      'SELECT start_sec, end_sec, headway_sec FROM frequencies WHERE trip_id = ? ORDER BY start_sec ASC',
-      <Object?>[tripId],
-    );
-    if (freqRows.isEmpty) {
-      return null;
-    }
-    final jst = getJakartaServiceTime(nowMs);
-    int? fallbackHeadway;
-    for (final targetSec in <int>[
-      jst.secondsSinceMidnight,
-      jst.prevServiceSeconds,
-    ]) {
-      for (final row in freqRows) {
-        final headway = _asInt(row['headway_sec']);
-        if (headway <= 0) {
-          continue;
-        }
-        fallbackHeadway ??= headway;
-        final start = _asInt(row['start_sec']);
-        final end = _asInt(row['end_sec']);
-        if (targetSec >= start && targetSec <= end) {
-          return headway;
-        }
-      }
-    }
-    return fallbackHeadway;
-  }
-
   @override
   Future<List<int>> getActiveServiceIds(
     int dateYyyymmdd,
@@ -1066,26 +858,6 @@ class SqliteTransitRepository implements TransitRepository {
     return rows
         .map((Map<String, Object?> row) => _asInt(row['id']))
         .toList();
-  }
-
-  @override
-  Future<List<TransferRecord>> getTransfersFromStops(List<int> stopIds) async {
-    if (stopIds.isEmpty) {
-      return const <TransferRecord>[];
-    }
-    final results = <TransferRecord>[];
-    for (final chunk in _chunkIds(stopIds, _sqliteInChunkSize)) {
-      final rows = await _db.queryAll(
-        '''SELECT from_stop_id, to_stop_id, walk_dist_m, walk_sec, source
-           FROM transfers
-           WHERE from_stop_id IN (${_placeholders(chunk.length)})''',
-        chunk.cast<Object?>(),
-      );
-      for (final row in rows) {
-        results.add(_mapTransferRow(row));
-      }
-    }
-    return results;
   }
 
   @override
@@ -1177,20 +949,6 @@ class SqliteTransitRepository implements TransitRepository {
       );
     }
     return trips;
-  }
-
-  @override
-  Future<List<VehicleEstimate>> estimateVehiclesInBounds(
-    TransitFeedQuery params,
-  ) async {
-    final activeTrips = await getActiveTripsInBounds(params);
-    final stopNames = await getStopNamesMap();
-    return estimateVehiclesFromActiveTrips(
-      activeTrips,
-      params,
-      polylineCache: _polylineCache,
-      stopNamesById: stopNames,
-    );
   }
 
   @override
@@ -1428,10 +1186,31 @@ class SqliteTransitRepository implements TransitRepository {
     _cachedMeta = null;
     _cachedShapeRouteMeta = null;
     _cachedStopNames = null;
+    _cachedFreqTripOriginDepSec = null;
     _cachedSnapshotKey = null;
     _cachedSnapshot = null;
-    _polylineCache.clear();
     await _db.close();
+  }
+
+  // Memuat departure_sec halte pertama tiap trip frekuensi sekali saja (bukan trips.start_sec).
+  Future<Map<int, int>> _getFreqTripOriginDepSecMap() async {
+    if (_cachedFreqTripOriginDepSec != null) {
+      return _cachedFreqTripOriginDepSec!;
+    }
+    final rows = await _db.queryAll(
+      '''SELECT st.trip_id, st.departure_sec
+         FROM stop_times st
+         JOIN trips t ON t.id = st.trip_id
+         WHERE t.is_frequency_based = 1
+         ORDER BY st.trip_id ASC, st.stop_sequence ASC''',
+    );
+    final map = <int, int>{};
+    for (final row in rows) {
+      final tripId = _asInt(row['trip_id']);
+      map.putIfAbsent(tripId, () => _asInt(row['departure_sec']));
+    }
+    _cachedFreqTripOriginDepSec = map;
+    return map;
   }
 
   Future<Map<int, List<RouteRecord>>> _fetchRoutesForStops(
@@ -1560,7 +1339,6 @@ class SqliteTransitRepository implements TransitRepository {
                     r.short_name AS route_short_name, r.long_name AS route_long_name,
                     r.color AS route_color, r.mode, t.headsign, st.departure_sec,
                     r.base_fare_idr, st.pickup_type, st.drop_off_type,
-                    (SELECT st0.departure_sec FROM stop_times st0 WHERE st0.trip_id = t.id ORDER BY st0.stop_sequence ASC LIMIT 1) AS trip_origin_dep_sec,
                     f.start_sec AS freq_start_sec,
                     f.end_sec AS freq_end_sec,
                     f.headway_sec
@@ -1574,14 +1352,20 @@ class SqliteTransitRepository implements TransitRepository {
                AND t.service_id IN (${_placeholders(serviceIds.length)})$overnightClause''',
           <Object?>[...chunk, ...serviceIds],
         );
+        if (fqRows.isEmpty) {
+          continue;
+        }
+        final originDepByTrip = await _getFreqTripOriginDepSecMap();
         for (final row in fqRows) {
           final headway = _asInt(row['headway_sec']);
           if (headway <= 0) {
             continue;
           }
+          final tripId = _asInt(row['trip_id']);
+          final originDepSec = originDepByTrip[tripId] ?? 0;
           final offset = math.max(
             0,
-            _asInt(row['departure_sec']) - _asInt(row['trip_origin_dep_sec']),
+            _asInt(row['departure_sec']) - originDepSec,
           );
           final freqStart = _asInt(row['freq_start_sec']);
           final freqEnd = _asInt(row['freq_end_sec']);

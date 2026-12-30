@@ -52,6 +52,7 @@ class MainMapScreen extends StatefulWidget {
     required this.repository,
     required this.feedProvider,
     required this.pmtilesUri,
+    this.pmtilesRevision = 0,
     required this.datasetStatus,
     required this.isDarkMode,
     required this.onThemeChanged,
@@ -71,6 +72,7 @@ class MainMapScreen extends StatefulWidget {
   final TransitRepository repository;
   final TransitFeedProvider feedProvider;
   final String pmtilesUri;
+  final int pmtilesRevision;
   final DatasetUpdateStatus datasetStatus;
   final bool isDarkMode;
   final ValueChanged<bool> onThemeChanged;
@@ -90,7 +92,8 @@ class MainMapScreen extends StatefulWidget {
   State<MainMapScreen> createState() => _MainMapScreenState();
 }
 
-class _MainMapScreenState extends State<MainMapScreen> {
+class _MainMapScreenState extends State<MainMapScreen>
+    with WidgetsBindingObserver {
   final TransitMapViewController _mapController = TransitMapViewController();
   final DraggableScrollableController _sheetController =
       DraggableScrollableController();
@@ -150,6 +153,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _sheetController.addListener(_handleSheetExtentChanged);
     unawaited(_loadRouteCatalog());
     unawaited(_requestCurrentLocation(recenter: false));
@@ -157,6 +161,17 @@ class _MainMapScreenState extends State<MainMapScreen> {
     unawaited(_loadNearbyStops());
     unawaited(_refreshVehicles());
     _startVehicleTicker();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _vehicleTimer?.cancel();
+      _vehicleTimer = null;
+      return;
+    }
+    _startVehicleTicker();
+    unawaited(_refreshVehicles());
   }
 
   @override
@@ -174,9 +189,11 @@ class _MainMapScreenState extends State<MainMapScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _viewportDebounceTimer?.cancel();
     _reverseGeocodeTimer?.cancel();
     _vehicleTimer?.cancel();
+    _walkingRouter.dispose();
     unawaited(_trackingSubscription?.cancel());
     _sheetController.removeListener(_handleSheetExtentChanged);
     _sheetController.dispose();
@@ -313,13 +330,18 @@ class _MainMapScreenState extends State<MainMapScreen> {
     }
 
     try {
-      final shapesFuture = widget.repository.getShapesInBounds(
-        ShapesInBoundsQuery(
-          bounds: _bounds,
-          zoom: _zoom,
-          modes: _activeModes,
-        ),
-      );
+      final railModes = _activeModes
+          .where((TransitMode m) => m.isRail)
+          .toList(growable: false);
+      final shapesFuture = railModes.isNotEmpty
+          ? widget.repository.getShapesInBounds(
+              ShapesInBoundsQuery(
+                bounds: _bounds,
+                zoom: _zoom,
+                modes: railModes,
+              ),
+            )
+          : Future<List<ShapeRecord>>.value(const <ShapeRecord>[]);
       final stopsFuture = _zoom >= TransumMapZoom.majorStopsMin
           ? widget.repository.getStopsInBounds(
               StopsInBoundsQuery(
@@ -350,6 +372,10 @@ class _MainMapScreenState extends State<MainMapScreen> {
   }
 
   Future<void> _refreshVehicles() async {
+    if (_sheetMode == _SheetMode.routePlanner &&
+        _findSelectedItinerary() != null) {
+      return;
+    }
     if (_isFetchingVehicles || _activeModes.isEmpty) {
       if (_activeModes.isEmpty && _vehicles.isNotEmpty && mounted) {
         setState(() {
@@ -689,7 +715,14 @@ class _MainMapScreenState extends State<MainMapScreen> {
       _selectedPlace = null;
       _sheetMode = _SheetMode.routePlanner;
     });
-    _animateSheetTo(_sheetSnapCompact);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pickingTarget == null) {
+        return;
+      }
+      if (_sheetController.isAttached) {
+        _sheetController.jumpTo(_sheetSnapCompact);
+      }
+    });
     _scheduleReverseGeocode(immediate: true);
   }
 
@@ -1371,6 +1404,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
             child: TransitMapView(
               controller: _mapController,
               pmtilesUri: widget.pmtilesUri,
+              pmtilesRevision: widget.pmtilesRevision,
               brightness: brightness,
               shapes: _shapes,
               stops: _stops,
@@ -1792,6 +1826,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
                 _sheetMode = _SheetMode.nearbyStops;
               });
               _animateSheetTo(_sheetSnapCompact);
+              unawaited(_refreshVehicles());
             },
           ),
         _ => NearbyStopsSheet(

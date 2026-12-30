@@ -1436,6 +1436,84 @@ List<Itinerary> computeRaptorItineraries(RaptorComputeRequest request) {
   return pareto;
 }
 
+class _RaptorPlanRequest {
+  const _RaptorPlanRequest({
+    required this.snapshot,
+    required this.origin,
+    required this.destination,
+    required this.departureSec,
+    required this.maxTransfers,
+    required this.maxTransferWalkMeters,
+    required this.maxAccessWalkMeters,
+    required this.maxEgressWalkMeters,
+    required this.maxItineraries,
+    required this.allowRadiusExpansion,
+  });
+
+  final RoutingNetworkSnapshot snapshot;
+  final TripEndpoint origin;
+  final TripEndpoint destination;
+  final int departureSec;
+  final int maxTransfers;
+  final double maxTransferWalkMeters;
+  final double maxAccessWalkMeters;
+  final double maxEgressWalkMeters;
+  final int maxItineraries;
+  final bool allowRadiusExpansion;
+}
+
+// Menjalankan RAPTOR + perluasan radius dalam 1 isolate agar _indexCache hanya dibangun 1 kali.
+List<Itinerary> _computeRaptorPlan(_RaptorPlanRequest req) {
+  final initial = computeRaptorItineraries(
+    RaptorComputeRequest(
+      snapshot: req.snapshot,
+      origin: req.origin,
+      destination: req.destination,
+      departureSec: req.departureSec,
+      maxTransfers: req.maxTransfers,
+      maxTransferWalkMeters: req.maxTransferWalkMeters,
+      maxAccessWalkMeters: req.maxAccessWalkMeters,
+      maxEgressWalkMeters: req.maxEgressWalkMeters,
+      maxItineraries: req.maxItineraries,
+    ),
+  );
+  if (initial.isNotEmpty || !req.allowRadiusExpansion) {
+    return initial;
+  }
+
+  for (final expandedRadius in const <double>[1500.0, 3000.0]) {
+    if (expandedRadius <= req.maxAccessWalkMeters &&
+        expandedRadius <= req.maxEgressWalkMeters) {
+      continue;
+    }
+    final expanded = computeRaptorItineraries(
+      RaptorComputeRequest(
+        snapshot: req.snapshot,
+        origin: req.origin,
+        destination: req.destination,
+        departureSec: req.departureSec,
+        maxTransfers: req.maxTransfers,
+        maxTransferWalkMeters: req.maxTransferWalkMeters,
+        maxAccessWalkMeters: math.max(req.maxAccessWalkMeters, expandedRadius),
+        maxEgressWalkMeters: math.max(req.maxEgressWalkMeters, expandedRadius),
+        maxItineraries: req.maxItineraries,
+      ),
+    );
+    if (expanded.isNotEmpty) {
+      final usedExtended = expandedRadius > defaultMaxAccessWalkMeters;
+      return expanded
+          .map(
+            (Itinerary it) => usedExtended
+                ? it.copyWith(usedExtendedWalkRadius: true)
+                : it,
+          )
+          .toList();
+    }
+  }
+
+  return const <Itinerary>[];
+}
+
 // Entry point Trip Planner: mengambil snapshot harian SQLite lalu menjalankan RAPTOR di Isolate.run.
 Future<List<Itinerary>> planTrip(
   TransitRepository repo,
@@ -1455,59 +1533,23 @@ Future<List<Itinerary>> planTrip(
     ),
   );
 
-  Future<List<Itinerary>> runStage(
-    double accessRadius,
-    double egressRadius,
-  ) {
-    final request = RaptorComputeRequest(
-      snapshot: snapshot,
-      origin: params.origin,
-      destination: params.destination,
-      departureSec: jst.secondsSinceMidnight,
-      maxTransfers: params.maxTransfers,
-      maxTransferWalkMeters: params.maxTransferWalkMeters,
-      maxAccessWalkMeters: accessRadius,
-      maxEgressWalkMeters: egressRadius,
-      maxItineraries: params.maxItineraries,
-    );
-    if (useIsolate) {
-      return Isolate.run<List<Itinerary>>(
-        () => computeRaptorItineraries(request),
-      );
-    }
-    return Future<List<Itinerary>>.value(computeRaptorItineraries(request));
-  }
-
-  final initial = await runStage(
-    params.maxAccessWalkMeters,
-    params.maxEgressWalkMeters,
+  final planRequest = _RaptorPlanRequest(
+    snapshot: snapshot,
+    origin: params.origin,
+    destination: params.destination,
+    departureSec: jst.secondsSinceMidnight,
+    maxTransfers: params.maxTransfers,
+    maxTransferWalkMeters: params.maxTransferWalkMeters,
+    maxAccessWalkMeters: params.maxAccessWalkMeters,
+    maxEgressWalkMeters: params.maxEgressWalkMeters,
+    maxItineraries: params.maxItineraries,
+    allowRadiusExpansion: params.allowRadiusExpansion,
   );
-  if (initial.isNotEmpty || !params.allowRadiusExpansion) {
-    return initial;
-  }
 
-  // Fallback perluasan bertahap ketika titik asal/tujuan jauh dari halte terdekat.
-  for (final expandedRadius in const <double>[1500.0, 3000.0]) {
-    if (expandedRadius <= params.maxAccessWalkMeters &&
-        expandedRadius <= params.maxEgressWalkMeters) {
-      continue;
-    }
-    final nextAccess = math.max(params.maxAccessWalkMeters, expandedRadius);
-    final nextEgress = math.max(params.maxEgressWalkMeters, expandedRadius);
-    final expanded = await runStage(nextAccess, nextEgress);
-    if (expanded.isNotEmpty) {
-      final usedExtended = expandedRadius > defaultMaxAccessWalkMeters;
-      return expanded
-          .map(
-            (Itinerary it) => usedExtended
-                ? it.copyWith(usedExtendedWalkRadius: true)
-                : it,
-          )
-          .toList();
-    }
+  if (useIsolate) {
+    return Isolate.run<List<Itinerary>>(() => _computeRaptorPlan(planRequest));
   }
-
-  return const <Itinerary>[];
+  return _computeRaptorPlan(planRequest);
 }
 
 // Menghitung progres Mode Pantau GPS foreground pada leg aktif itinerary.
@@ -1529,9 +1571,39 @@ ActiveTripProgress computeActiveTripProgress(
     );
   }
 
-  final safeIndex = activeLegIndex.clamp(0, itinerary.legs.length - 1);
-  final activeLeg = itinerary.legs[safeIndex];
-  final isLastLeg = safeIndex == itinerary.legs.length - 1;
+  var currentIdx = activeLegIndex.clamp(0, itinerary.legs.length - 1);
+  // Majukan indeks leg otomatis jika pengguna sudah berada di titik akhir leg berjalan/transit saat ini.
+  while (currentIdx < itinerary.legs.length - 1) {
+    final leg = itinerary.legs[currentIdx];
+    switch (leg) {
+      case final WalkLeg walkLeg:
+        final distMeters = haversineDistanceMeters(
+          userPos.latitude,
+          userPos.longitude,
+          walkLeg.toLat,
+          walkLeg.toLon,
+        );
+        if (distMeters <= _walkArrivalThresholdMeters) {
+          currentIdx += 1;
+          continue;
+        }
+      case final TransitLeg transitLeg:
+        final distanceToAlightMeters = haversineDistanceMeters(
+          userPos.latitude,
+          userPos.longitude,
+          transitLeg.toLat,
+          transitLeg.toLon,
+        );
+        if (distanceToAlightMeters <= _arrivalThresholdMeters) {
+          currentIdx += 1;
+          continue;
+        }
+    }
+    break;
+  }
+
+  final activeLeg = itinerary.legs[currentIdx];
+  final isLastLeg = currentIdx == itinerary.legs.length - 1;
 
   switch (activeLeg) {
     case final WalkLeg leg:
@@ -1542,7 +1614,7 @@ ActiveTripProgress computeActiveTripProgress(
         leg.toLon,
       );
       return ActiveTripProgress(
-        activeLegIndex: safeIndex,
+        activeLegIndex: currentIdx,
         currentStopName: leg.fromName,
         nextStopName: leg.toName,
         stopsRemainingInLeg: 0,
@@ -1591,7 +1663,7 @@ ActiveTripProgress computeActiveTripProgress(
           isLastLeg && distanceToAlightMeters <= _arrivalThresholdMeters;
 
       return ActiveTripProgress(
-        activeLegIndex: safeIndex,
+        activeLegIndex: currentIdx,
         currentStopName: stopNames[nearestIdx],
         nextStopName: stopNames[nextIdx],
         stopsRemainingInLeg: stopsRemaining,

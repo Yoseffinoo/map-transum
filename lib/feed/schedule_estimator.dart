@@ -3,7 +3,6 @@
 
 import 'dart:math' as math;
 
-import '../data/transit_db.dart';
 import '../models/transit_models.dart';
 import '../routing/haversine.dart';
 import 'polyline.dart';
@@ -145,14 +144,6 @@ StopTimeProgress? computeStopTimeProgress(
     nextStopSequence: next.stopSequence,
     etaNextStopSec: eta < 0 ? 0 : eta,
   );
-}
-
-// Helper kompatibilitas untuk mengambil rasio interpolasi saja.
-double? interpolateStopTimeRatio(
-  List<ActiveTripStopTime> stopTimes,
-  int targetSec,
-) {
-  return computeStopTimeProgress(stopTimes, targetSec)?.ratio;
 }
 
 // Fungsi murni penginterpolasi armada untuk trip timetable dan frekuensi headway.
@@ -320,6 +311,7 @@ List<VehicleEstimate> estimateVehiclesFromActiveTrips(
             baseFareIdr: trip.baseFareIdr,
             dataFreshness: DataFreshness.scheduleEstimate,
             updatedAtMs: params.nowMs,
+            headwaySec: freq.headwaySec,
           ),
         );
       }
@@ -569,21 +561,40 @@ double _estimateZoomFromBounds(ViewportBounds bounds) {
   return maxSpan <= _heuristicLowZoomSpanDeg ? detailZoomThreshold : 11.5;
 }
 
+bool _boundsContains(ViewportBounds outer, ViewportBounds inner) {
+  return outer.west <= inner.west &&
+      outer.south <= inner.south &&
+      outer.east >= inner.east &&
+      outer.north >= inner.north;
+}
+
+String _modesCacheKey(List<TransitMode> modes) {
+  final names = modes.map((TransitMode m) => m.dbValue).toSet().toList()
+    ..sort();
+  return names.join(',');
+}
+
 class ScheduleFeedProvider implements TransitFeedProvider {
   ScheduleFeedProvider(
     this._repository, {
     Map<int, String>? stopNamesById,
     this.enableSpatialThinning = true,
+    this.enableTripCache = true,
   }) : _externalStopNames = stopNamesById;
 
   final TransitRepository _repository;
   final Map<int, String>? _externalStopNames;
   final bool enableSpatialThinning;
+  final bool enableTripCache;
   final Map<int, DecodedPolyline> _polylineCache = <int, DecodedPolyline>{};
   final Map<int, String> _shapePolylineCache = <int, String>{};
   final Map<int, int> _tripShapeIdCache = <int, int>{};
   final Map<int, List<FrequencyRecord>> _tripFrequenciesCache =
       <int, List<FrequencyRecord>>{};
+  List<ActiveTripForEstimation>? _cachedActiveTrips;
+  ViewportBounds? _cachedTripsBounds;
+  int? _cachedTimeBucket;
+  String? _cachedModesKey;
 
   @override
   DataFreshness get freshness => DataFreshness.scheduleEstimate;
@@ -605,13 +616,39 @@ class ScheduleFeedProvider implements TransitFeedProvider {
       return const <VehicleEstimate>[];
     }
 
-    final activeTrips = await _repository.getActiveTripsInBounds(params);
-    for (var i = 0; i < activeTrips.length; i += 1) {
-      final trip = activeTrips[i];
-      _shapePolylineCache[trip.shapeId] = trip.encodedPolyline;
-      _tripShapeIdCache[trip.tripId] = trip.shapeId;
-      if (trip.isFrequencyBased && trip.frequencies.isNotEmpty) {
-        _tripFrequenciesCache[trip.tripId] = trip.frequencies;
+    final timeBucket = params.nowMs ~/ 120000;
+    final modesKey = _modesCacheKey(params.modes);
+    List<ActiveTripForEstimation> activeTrips;
+
+    if (enableTripCache &&
+        _cachedActiveTrips != null &&
+        _cachedTripsBounds != null &&
+        _cachedTimeBucket == timeBucket &&
+        _cachedModesKey == modesKey &&
+        _boundsContains(_cachedTripsBounds!, params.bounds)) {
+      activeTrips = _cachedActiveTrips!;
+    } else {
+      final expandedBounds = params.bounds.expandedBy(0.02);
+      activeTrips = await _repository.getActiveTripsInBounds(
+        TransitFeedQuery(
+          nowMs: params.nowMs,
+          bounds: expandedBounds,
+          modes: params.modes,
+        ),
+      );
+      if (enableTripCache) {
+        _cachedActiveTrips = activeTrips;
+        _cachedTripsBounds = expandedBounds;
+        _cachedTimeBucket = timeBucket;
+        _cachedModesKey = modesKey;
+      }
+      for (var i = 0; i < activeTrips.length; i += 1) {
+        final trip = activeTrips[i];
+        _shapePolylineCache[trip.shapeId] = trip.encodedPolyline;
+        _tripShapeIdCache[trip.tripId] = trip.shapeId;
+        if (trip.isFrequencyBased && trip.frequencies.isNotEmpty) {
+          _tripFrequenciesCache[trip.tripId] = trip.frequencies;
+        }
       }
     }
 
@@ -641,9 +678,11 @@ class ScheduleFeedProvider implements TransitFeedProvider {
     );
 
     var encodedPolyline = _lookupCachedPolyline(vehicle.tripId);
-    if (encodedPolyline == null ||
-        (vehicle.isFrequencyBased &&
-            !_tripFrequenciesCache.containsKey(vehicle.tripId))) {
+    final needFrequencyFetch =
+        vehicle.isFrequencyBased &&
+        vehicle.headwaySec == null &&
+        !_tripFrequenciesCache.containsKey(vehicle.tripId);
+    if (encodedPolyline == null || needFrequencyFetch) {
       final routeBounds = _boundsAroundVehicle(vehicle);
       final trips = await _repository.getActiveTripsInBounds(
         TransitFeedQuery(
@@ -664,16 +703,11 @@ class ScheduleFeedProvider implements TransitFeedProvider {
       }
     }
 
-    int? headwaySec;
-    if (vehicle.isFrequencyBased) {
-      headwaySec = _resolveHeadwaySec(vehicle.tripId, nowMs);
-      if (headwaySec == null && _repository is SqliteTransitRepository) {
-        headwaySec = await _repository.getActiveHeadwayForTrip(
-          vehicle.tripId,
-          nowMs,
-        );
-      }
-    }
+    final headwaySec =
+        vehicle.headwaySec ??
+        (vehicle.isFrequencyBased
+            ? _resolveActiveHeadway(vehicle.tripId, nowMs)
+            : null);
 
     return VehicleRouteDetail(
       vehicle: vehicle,
@@ -683,7 +717,7 @@ class ScheduleFeedProvider implements TransitFeedProvider {
     );
   }
 
-  int? _resolveHeadwaySec(int tripId, int nowMs) {
+  int? _resolveActiveHeadway(int tripId, int nowMs) {
     final freqs = _tripFrequenciesCache[tripId];
     if (freqs == null || freqs.isEmpty) {
       return null;
@@ -729,5 +763,9 @@ class ScheduleFeedProvider implements TransitFeedProvider {
     _shapePolylineCache.clear();
     _tripShapeIdCache.clear();
     _tripFrequenciesCache.clear();
+    _cachedActiveTrips = null;
+    _cachedTripsBounds = null;
+    _cachedTimeBucket = null;
+    _cachedModesKey = null;
   }
 }

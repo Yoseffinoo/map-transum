@@ -25,6 +25,7 @@ class _TransumMapAppState extends State<TransumMapApp> {
   static const ReleaseSourceConfig _releaseSource = ReleaseSourceConfig();
 
   ThemeMode _themeMode = ThemeMode.light;
+  int _pmtilesRevision = 0;
 
   BootstrapProgress _bootstrapProgress = const BootstrapProgress(
     stage: BootstrapStage.checking,
@@ -98,7 +99,8 @@ class _TransumMapAppState extends State<TransumMapApp> {
       );
 
       final repo = await openSqfliteTransitRepository(result.sqlitePath);
-      final feed = ScheduleFeedProvider(repo);
+      final stopNames = await repo.getStopNamesMap();
+      final feed = ScheduleFeedProvider(repo, stopNamesById: stopNames);
       final marker = await readBootstrapMarker();
       final status = await buildDatasetUpdateStatus(
         repo,
@@ -247,7 +249,11 @@ class _TransumMapAppState extends State<TransumMapApp> {
         onAfterSwap: (String sqlitePath) async {
           final reopened = await openSqfliteTransitRepository(sqlitePath);
           closedForSwap = false;
-          final nextFeed = ScheduleFeedProvider(reopened);
+          final stopNames = await reopened.getStopNamesMap();
+          final nextFeed = ScheduleFeedProvider(
+            reopened,
+            stopNamesById: stopNames,
+          );
           final nextMarker = await readBootstrapMarker();
           final builtStatus = await buildDatasetUpdateStatus(
             reopened,
@@ -305,10 +311,14 @@ class _TransumMapAppState extends State<TransumMapApp> {
         try {
           final recovered =
               await openSqfliteTransitRepository(bootstrap.sqlitePath);
+          final stopNames = await recovered.getStopNamesMap();
           if (mounted) {
             setState(() {
               _repository = recovered;
-              _feedProvider = ScheduleFeedProvider(recovered);
+              _feedProvider = ScheduleFeedProvider(
+                recovered,
+                stopNamesById: stopNames,
+              );
             });
           } else {
             await recovered.close();
@@ -371,6 +381,7 @@ class _TransumMapAppState extends State<TransumMapApp> {
         return;
       }
       setState(() {
+        _pmtilesRevision += 1;
         _marker = nextMarker;
         _updateCheck = UpdateCheckResult(
           hasUpdate: check.sqliteNeedsUpdate,
@@ -441,6 +452,7 @@ class _TransumMapAppState extends State<TransumMapApp> {
               repository: repo,
               feedProvider: feed,
               pmtilesUri: bootstrap.pmtilesUri,
+              pmtilesRevision: _pmtilesRevision,
               datasetStatus: status,
               isDarkMode: _themeMode == ThemeMode.dark,
               onThemeChanged: _setThemeMode,

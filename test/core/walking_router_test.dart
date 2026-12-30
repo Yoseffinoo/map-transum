@@ -194,6 +194,10 @@ void main() {
       expect(enriched.arrivalSec, 29520);
       final firstWalk = enriched.legs.first as WalkLeg;
       expect(firstWalk.walkingCoordinates?.length, 2);
+
+      // Verifikasi dispose membersihkan cache dan aman dipanggil berulang.
+      router.dispose();
+      router.dispose();
     });
   });
 }

@@ -12,7 +12,6 @@ import 'marker_icon_generator.dart';
 
 abstract final class _MapIds {
   static const String majorRoutesSource = 'major-routes-source';
-  static const String minorRoutesSource = 'minor-routes-source';
   static const String majorStopsSource = 'major-stops-source';
   static const String minorStopsSource = 'minor-stops-source';
   static const String vehicleRouteLineSource = 'vehicle-route-line-source';
@@ -26,7 +25,6 @@ abstract final class _MapIds {
   static const String vehiclesRailSource = 'vehicles-rail-source';
 
   static const String majorRoutesLineLayer = 'major-routes-line';
-  static const String minorRoutesLineLayer = 'minor-routes-line';
 
   static const String itineraryWalkLayer = 'itinerary-walk-line';
   static const String itineraryTransitCasingLayer = 'itinerary-transit-casing';
@@ -142,6 +140,7 @@ class TransitMapView extends StatefulWidget {
   const TransitMapView({
     super.key,
     required this.pmtilesUri,
+    this.pmtilesRevision = 0,
     required this.brightness,
     required this.shapes,
     required this.stops,
@@ -163,6 +162,7 @@ class TransitMapView extends StatefulWidget {
   });
 
   final String pmtilesUri;
+  final int pmtilesRevision;
   final Brightness brightness;
   final List<ShapeRecord> shapes;
   final List<StopRecord> stops;
@@ -237,10 +237,12 @@ class TransitMapViewState extends State<TransitMapView> {
     }
 
     if (oldWidget.pmtilesUri != widget.pmtilesUri ||
+        oldWidget.pmtilesRevision != widget.pmtilesRevision ||
         oldWidget.brightness != widget.brightness) {
       final nextStyle =
           buildOfflineMapStyleJson(widget.pmtilesUri, widget.brightness);
-      if (nextStyle != _activeStyleJson) {
+      if (nextStyle != _activeStyleJson ||
+          oldWidget.pmtilesRevision != widget.pmtilesRevision) {
         _activeStyleJson = nextStyle;
         unawaited(_reloadStyle(nextStyle));
       }
@@ -397,10 +399,6 @@ class TransitMapViewState extends State<TransitMapView> {
         shapesBundle.major,
       );
       await controller.addGeoJsonSource(
-        _MapIds.minorRoutesSource,
-        shapesBundle.minor,
-      );
-      await controller.addGeoJsonSource(
         _MapIds.majorStopsSource,
         stopsBundle.major,
       );
@@ -473,27 +471,6 @@ class TransitMapViewState extends State<TransitMapView> {
           lineOpacity: <Object>['get', 'opacity'],
         ),
         minzoom: TransumMapZoom.min,
-        enableInteraction: false,
-      );
-      await controller.addLineLayer(
-        _MapIds.minorRoutesSource,
-        _MapIds.minorRoutesLineLayer,
-        const LineLayerProperties(
-          lineCap: 'round',
-          lineJoin: 'round',
-          lineColor: <Object>['get', 'color'],
-          lineWidth: <Object>[
-            'interpolate',
-            <Object>['linear'],
-            <Object>['zoom'],
-            14,
-            2,
-            17,
-            4,
-          ],
-          lineOpacity: <Object>['get', 'opacity'],
-        ),
-        minzoom: TransumMapZoom.minorRoutesAndStopsMin,
         enableInteraction: false,
       );
 
@@ -1063,10 +1040,6 @@ class TransitMapViewState extends State<TransitMapView> {
         await controller.setGeoJsonSource(
           _MapIds.majorRoutesSource,
           shapesBundle.major,
-        );
-        await controller.setGeoJsonSource(
-          _MapIds.minorRoutesSource,
-          shapesBundle.minor,
         );
         _lastShapes = widget.shapes;
         _lastShapesBrightness = widget.brightness;

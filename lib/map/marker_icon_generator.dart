@@ -21,23 +21,6 @@ final Map<String, Uint8List> _spriteCache = <String, Uint8List>{};
 
 const ui.Color _white = ui.Color(0xFFFFFFFF);
 
-/// Menghapus seluruh cache sprite PNG (dipakai bila sistem meminta pengosongan memori).
-void clearMarkerSpriteCache() {
-  _spriteCache.clear();
-}
-
-/// Menghitung himpunan ID sprite yang dibutuhkan untuk daftar warna koridor tertentu.
-Set<String> markerSpriteIdsForColors(Iterable<String> hexColors) {
-  final ids = <String>{};
-  for (final raw in hexColors) {
-    final normalized = normalizeIconKey(raw);
-    ids.add(railCapsuleImageId(normalized));
-    ids.add(busIconImageId(normalized));
-    ids.add(railIconImageId(normalized));
-  }
-  return ids;
-}
-
 /// Merender seluruh sprite PNG in-memory (kapsul rel, ikon bus, ikon kereta)
 /// untuk setiap warna koridor unik yang belum ada di cache.
 Future<Map<String, Uint8List>> generateMarkerSprites(

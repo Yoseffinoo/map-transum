@@ -746,6 +746,7 @@ class VehicleEstimate {
     this.baseFareIdr = 0,
     this.dataFreshness = DataFreshness.scheduleEstimate,
     this.updatedAtMs = 0,
+    this.headwaySec,
   });
 
   final String id;
@@ -770,6 +771,7 @@ class VehicleEstimate {
   final int baseFareIdr;
   final DataFreshness dataFreshness;
   final int updatedAtMs;
+  final int? headwaySec;
 }
 
 class VehicleRouteDetail {
@@ -1288,15 +1290,11 @@ abstract interface class TransitRepository {
 
   Future<List<ShapeRecord>> getShapesInBounds(ShapesInBoundsQuery params);
 
-  Future<ShapeRecord?> getShapeById(int shapeId);
-
   Future<List<StopDeparture>> getNextDeparturesForStop(NextDeparturesQuery params);
 
   Future<List<ActiveTripForEstimation>> getActiveTripsInBounds(
     TransitFeedQuery params,
   );
-
-  Future<List<VehicleEstimate>> estimateVehiclesInBounds(TransitFeedQuery params);
 
   Future<List<UpcomingStop>> getUpcomingStopsForTrip({
     required int tripId,
@@ -1305,8 +1303,6 @@ abstract interface class TransitRepository {
   });
 
   Future<List<int>> getActiveServiceIds(int dateYyyymmdd, int weekdayBit);
-
-  Future<List<TransferRecord>> getTransfersFromStops(List<int> stopIds);
 
   Future<RoutingNetworkSnapshot> getRoutingSnapshotForDate(
     RoutingSnapshotQuery params,
