@@ -398,9 +398,9 @@ void main() {
         isTrue,
       );
 
-      // Ganti bucket 2 menit (08:35 WIB) -> query ulang dan jendela 2 (900 s) aktif.
+      // Ganti bucket 2 menit (08:50 WIB) -> query ulang dan keberangkatan 08:45 di jendela 2 (900 s) aktif.
       final nextBucketMs =
-          DateTime.utc(2026, 12, 28, 1, 35).millisecondsSinceEpoch;
+          DateTime.utc(2026, 12, 28, 1, 50).millisecondsSinceEpoch;
       final afterSwitch = await provider.getVehiclesWithZoom(
         TransitFeedQuery(
           nowMs: nextBucketMs,
